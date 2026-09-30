@@ -1,4 +1,13 @@
-# Ovládanie gestami
+# 1. Užívateľské okno
+## Pripojenie na robot
+Prvá obrazovka slúži na zadanie IP adresy od užívateľa, až po zadaní adresy dochádza k prepnutiu na hlavnú obrazovku.
+
+## Hlavná obrazovka
+
+# 2. Fúzia lidar - kamera
+## Obrazovka kamery a parkovacieho asistenta
+
+# 3. Prirodzená forma riadenia 
 
 ## Základné pravidlá ovládania:
 Rozlišujeme dva režimy pohybu:
@@ -9,8 +18,8 @@ Pre režim priameho ovládania rýchlosti je potrebná detegovateľnosť oboch r
 
 Režim ovládania príkazmi (vpred/vzad/...) je aktívny v prípade, že je detegovaná iba jedna ruka. V základnej polohe s otvorenou dlaňou prikazujeme zastavenie. Pre spustenie gesta zovrieme ruku v päsť, čím sa uloží počiatočná poloha dlane a následný príkaz závisí od pohybu päste po aktivačný prah - ak pohneme v smere doprava, vysielame povel pre otáčanie vpravo, ak v smere hore, je to povel dopredu a tak podobne. Pre pokračovanie pohybu je potrebné, aby päsť ostala viditeľná a zovretá. Ak počas pohybu dôjde k zmene počtu videteľných rúk, dôjde k zastaveniu pohybu.
 
-# Ukážka príkazov
-## Režim priameho ovládania rýchlosti
+## Ukážka príkazov
+### Režim priameho ovládania rýchlosti
 1. STOP
 
 Začíname z pozície s otvorenými oboma dlaňami. Pri tomto geste je rýchlosť robota vynulovaná.
@@ -37,7 +46,7 @@ Vychýlením vpravo nastavujeme točenie v smere hodinových ručičiek, vľavo 
 Uvoľnením päste vynulujeme angulárnu rýchlosť. Lineárnu a angulárnu rýchlosť možno ovládať nezávisle, pokiaľ sú obe ruky viditeľné na kamere. 
 ![alt text](doc/assets/image-6.png)
 
-## Ovládanie príkazmi
+### Ovládanie príkazmi
 
 Pre ovládanie príkazmi musí byť na kamere viditeľná iba jedna ruka. Opäť začíname z polohy s otvorenou dlaňou, ktorá vždy vynuluje rýchlosť robota.
 
