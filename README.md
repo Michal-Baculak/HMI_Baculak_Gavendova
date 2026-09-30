@@ -1,17 +1,9 @@
 # 1. Užívateľské okno
 ## Pripojenie na robot
 Prvá obrazovka slúži na zadanie IP adresy od užívateľa, až po zadaní adresy dochádza k prepnutiu na hlavnú obrazovku.
+<img width="692" height="453" alt="image" src="https://github.com/user-attachments/assets/09c80cfe-77ee-4c2b-9c1c-46225784a8eb" />
 
 ## Hlavná obrazovka
-
-# 2. Fúzia lidar - kamera
-## Obrazovka kamery a parkovacieho asistenta
-
-# 3. Prirodzená forma riadenia 
-
-
-## Hlavná obrazovka
-
 ![alt text](doc/assets/hmi_main_view.png)
 
 Legenda:
@@ -26,7 +18,11 @@ Legenda:
 
 5. Plocha na zobrazenie skenu z LiDAR-u
 
-# Ovládanie gestami
+# 2. Fúzia lidar - kamera
+## Obrazovka kamery a parkovacieho asistenta
+<img width="991" height="553" alt="kamera" src="https://github.com/user-attachments/assets/77732be7-b685-44d8-b3c2-3dcf38244d10" />
+
+# 3. Prirodzená forma riadenia 
 
 ## Základné pravidlá ovládania
 
@@ -38,9 +34,12 @@ Otvorením ruky sa robot v danej osi zastaví. Pravá ruka indikuje lineárnu r�
 
 Ak počas pohybu jedna alebo obe ruky opustia záber kamery, dôjde k zastaveniu pohybu.
 
-# Ukážka príkazov
+## Rozhranie
+<img width="1056" height="409" alt="rychlosti" src="https://github.com/user-attachments/assets/9a8d9ac4-20ac-413b-858c-0219c80747a2" />
 
-## Priame ovládanie rýchlosti
+## Ukážka príkazov
+
+### Priame ovládanie rýchlosti:
 
 ### 1. STOP
 
