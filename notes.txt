@@ -1,0 +1,13 @@
+Main window:
+ - odstrániť indikátory
+ - Presunúť poradie tlačidiel: Stop/START, Camera/LiDAR, Connect
+
+Camera window:
+ - nesignalizovať textom najbližší bod, lebo ten kĺže
+ - signalizovať akčný zásah v pohľade kamery
+ - tá indikácia blízkej prekážky je v pohode
+ - prekážky v FOV, ktoré sú blízko, budú blikať
+ - prekážky, ktoré sú ďaleko, tak ich vzdialenosť bude indikovaná saturáciou šedotónovej farby
+
+
+Treba spraviť dva režimy farby, nejde o to, aby boli denný a nočný
