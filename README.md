@@ -1,27 +1,32 @@
 # 1. Užívateľské okno
 ## Pripojenie na robot
 Prvá obrazovka slúži na zadanie IP adresy od užívateľa, až po zadaní adresy dochádza k prepnutiu na hlavnú obrazovku.
-<img width="692" height="453" alt="image" src="https://github.com/user-attachments/assets/09c80cfe-77ee-4c2b-9c1c-46225784a8eb" />
+<img width="*" height="*" alt="image" src="doc/assets/hmi_connect_window.png" />
 
 ## Hlavná obrazovka
-#TODO obrazok
+<img width="*" height="*" alt="image" src="doc/assets/hmi_main_window.png" />
 
 Legenda:
 
-1. Tlačidlo na odpojenie od siete
-
+1. Štart/Stop
 2. Prepnutie na pohľad kamery
-
-3. Štart/Stop
-
-4. Plocha na zobrazenie skenu z LiDAR-u
+3. Prepnutie farebnej schémy
+4. Tlačidlo na odpojenie od siete
+5. Plocha na zobrazenie skenu z LiDAR-u
 
 # 2. Fúzia lidar - kamera
 ## Obrazovka kamery a parkovacieho asistenta
-V obraze kamery bude signalizovaný akčný zásah vo forme #TODO. Prekážky, ktoré sú v zornom poli budú blikať zvolenou farbou a vzdialenosť odľahlých prekážok bude indikovaná saturáciou odtieňov šedej. Prekážky, ktoré nie sú v zornom poli budú indikované pomyselným kruhom, ktorého časti prislúchajúce prekážke v okolí robota budú vyfarbené. Taktiež sa v pravom hornom rohu nachádza sken z LiDARu s indikáciou akčného zásahu. 
+V obraze kamery bude signalizovaný akčný zásah vo forme predikovanej stopy jazdy. Prekážky, ktoré sú v zornom poli budú blikať zvolenou farbou a vzdialenosť odľahlých prekážok bude indikovaná saturáciou odtieňov šedej. Prekážky, ktoré nie sú v zornom poli budú indikované pomyselným kruhom, ktorého časti prislúchajúce prekážke v okolí robota budú vyfarbené. Taktiež sa v pravom hornom rohu nachádza sken z LiDARu s indikáciou akčného zásahu. 
 
-<img width="991" height="553" alt="kamera" src="https://github.com/user-attachments/assets/77732be7-b685-44d8-b3c2-3dcf38244d10" />
+<img width="*" height="*" alt="kamera" src="doc/assets/hmi_camera_window.png" />
 
+Legenda:
+
+1. LiDAR-ové dáta (parkovací asistent)
+2. Zobrazovacia plocha pre dáta z kamery
+3. Svetelná indikácia blízkosti prekážky v zornom poli
+4. Indikácia blízkosti prekážky mimo zorného poľa (poloha prekážky indikovaná polohou indikátora na znázornenom kruhu)
+5. Signalizácia akčného zásahu (stopy jazdy)
 # 3. Prirodzená forma riadenia 
 
 ## Základné pravidlá ovládania
