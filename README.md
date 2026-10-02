@@ -4,22 +4,22 @@ Prvá obrazovka slúži na zadanie IP adresy od užívateľa, až po zadaní adr
 <img width="692" height="453" alt="image" src="https://github.com/user-attachments/assets/09c80cfe-77ee-4c2b-9c1c-46225784a8eb" />
 
 ## Hlavná obrazovka
-![alt text](doc/assets/hmi_main_view.png)
+#TODO obrazok
 
 Legenda:
 
-1. Indikátory stavu senzorov/aktorov
+1. Tlačidlo na odpojenie od siete
 
-2. Tlačidlo na odpojenie od siete
+2. Prepnutie na pohľad kamery
 
-3. Prepnutie na pohľad kamery
+3. Štart/Stop
 
-4. Štart/Stop
-
-5. Plocha na zobrazenie skenu z LiDAR-u
+4. Plocha na zobrazenie skenu z LiDAR-u
 
 # 2. Fúzia lidar - kamera
 ## Obrazovka kamery a parkovacieho asistenta
+V obraze kamery bude signalizovaný akčný zásah vo forme #TODO. Prekážky, ktoré sú v zornom poli budú blikať zvolenou farbou a vzdialenosť odľahlých prekážok bude indikovaná saturáciou odtieňov šedej. Prekážky, ktoré nie sú v zornom poli budú indikované pomyselným kruhom, ktorého časti prislúchajúce prekážke v okolí robota budú vyfarbené. Taktiež sa v pravom hornom rohu nachádza sken z LiDARu s indikáciou akčného zásahu. 
+
 <img width="991" height="553" alt="kamera" src="https://github.com/user-attachments/assets/77732be7-b685-44d8-b3c2-3dcf38244d10" />
 
 # 3. Prirodzená forma riadenia 
@@ -37,9 +37,7 @@ Ak počas pohybu jedna alebo obe ruky opustia záber kamery, dôjde k zastaveniu
 ## Rozhranie
 <img width="1056" height="409" alt="rychlosti" src="https://github.com/user-attachments/assets/9a8d9ac4-20ac-413b-858c-0219c80747a2" />
 
-## Ukážka príkazov
-
-### Priame ovládanie rýchlosti:
+## Ukážka príkazov ovládania rýchlosti
 
 ### 1. STOP
 
@@ -74,3 +72,9 @@ Vychýlením vpravo nastavujeme točenie v smere hodinových ručičiek, vľavo 
 Uvoľnením päste vynulujeme angulárnu rýchlosť. Lineárnu a angulárnu rýchlosť možno ovládať nezávisle, pokiaľ sú obe ruky viditeľné na kamere.
 
 ![alt text](doc/assets/image-6.png)
+
+# 4. Všeobecné požiadavky na implementáciu 
++ Rozhranie sa bude skladať z dvoch okien, a to: pripojenie + hlavná obrazovka a obrazovka kamery
++ Bude možné meniť dva farebné režimy z hlavnej obrazovky (farebná škála celého rozhrania je v štádiu riešenia, rovnako ako aj tvary jednotlivých tlačidiel)
++ Robot sa bude rozbiehať aj brzdiť po rampe a akčný zásah bude signalizovaný v obrazovke kamery
++ Na riadenie je nutná detekcia oboch rúk, v opačnom prípade robot stojí
