@@ -79,7 +79,7 @@ Uvoľnením päste vynulujeme angulárnu rýchlosť. Lineárnu a angulárnu rýc
 ![alt text](doc/assets/image-6.png)
 
 # 4. Všeobecné požiadavky na implementáciu 
-+ Rozhranie sa bude skladať z dvoch okien, a to: pripojenie + hlavná obrazovka a obrazovka kamery
++ Rozhranie sa bude skladať z troch okien, a to: pripojenie + hlavná obrazovka a obrazovka kamery
 + Bude možné meniť dva farebné režimy z hlavnej obrazovky (farebná škála celého rozhrania je v štádiu riešenia, rovnako ako aj tvary jednotlivých tlačidiel)
 + Robot sa bude rozbiehať aj brzdiť po rampe a akčný zásah bude signalizovaný v obrazovke kamery
 + Na riadenie je nutná detekcia oboch rúk, v opačnom prípade robot stojí
