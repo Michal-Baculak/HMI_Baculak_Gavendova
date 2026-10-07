@@ -5,14 +5,14 @@
 #include <QWidget>
 #include "librobot.h"
 #ifndef DISABLE_OPENCV
+#include "controller.hpp"
+#include "opencv2/core/utility.hpp"
+#include "opencv2/highgui/highgui.hpp"
+#include "opencv2/imgcodecs.hpp"
+#include "opencv2/imgproc/imgproc.hpp"
+#include "opencv2/videoio.hpp"
 #include <opencv2/core/core.hpp>
 #include <opencv2/highgui/highgui.hpp>
-#include "opencv2/imgproc/imgproc.hpp"
-#include "opencv2/highgui/highgui.hpp"
-#include "opencv2/core/utility.hpp"
-#include "opencv2/videoio.hpp"
-#include "opencv2/imgcodecs.hpp"
-
 
 Q_DECLARE_METATYPE(cv::Mat)
 #endif
@@ -24,6 +24,9 @@ class robot : public QObject
 {
     Q_OBJECT
 public:
+    const double M_TO_MM = 1000;
+
+    Controller controller;
     bool startLoging;
     explicit robot(QObject *parent = nullptr);
 
@@ -50,9 +53,11 @@ private:
     double y;
     double fi;
 
+    const double MAX_VEL = 0.4, MIN_VEL = -0.4, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
+    const double MAX_A = 1, MAX_E = 0.1;
 
-///-----------------------------
-/// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot
+    ///-----------------------------
+    /// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot
     double forwardspeed;//mm/s
     double rotationspeed;//omega/s
 

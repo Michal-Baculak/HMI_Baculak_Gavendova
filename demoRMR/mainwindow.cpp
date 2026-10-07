@@ -197,36 +197,34 @@ void MainWindow::on_pushButton_9_clicked() //start button
 void MainWindow::on_pushButton_2_clicked() //forward
 {
     //pohyb dopredu
-    _robot.setSpeed(500,0);
-
+    // _robot.setSpeed(500,0);
+    _robot.controller.setLinVel(0.5);
 }
 
 void MainWindow::on_pushButton_3_clicked() //back
 {
-    _robot.setSpeed(-250,0);
-
+    // _robot.setSpeed(-250,0);
+    _robot.controller.setLinVel(-0.5);
 }
 
 void MainWindow::on_pushButton_6_clicked() //left
 {
-    _robot.setSpeed(0,3.14159/2);
-
+    // _robot.setSpeed(0,3.14159/2);
+    _robot.controller.setAngVel(3.14159 / 2);
 }
 
 void MainWindow::on_pushButton_5_clicked()//right
 {
-    _robot.setSpeed(0,-3.14159/2);
-
+    // _robot.setSpeed(0,-3.14159/2);
+    _robot.controller.setAngVel(-3.14159 / 2);
 }
 
 void MainWindow::on_pushButton_4_clicked() //stop
 {
-    _robot.setSpeed(0,0);
-
+    // _robot.setSpeed(0,0);
+    _robot.controller.setAngVel(0);
+    _robot.controller.setLinVel(0);
 }
-
-
-
 
 void MainWindow::on_pushButton_clicked()
 {

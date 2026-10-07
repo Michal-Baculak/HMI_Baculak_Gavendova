@@ -5,6 +5,8 @@ add_executable(demoRMR
     mainwindow.ui
     robot.cpp
     robot.h
+    controller.hpp
+    controller.cpp
 )
 
 target_include_directories(demoRMR PRIVATE

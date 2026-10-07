@@ -1,4 +1,5 @@
 #include "robot.h"
+#include "controller.hpp"
 
 robot::robot(QObject *parent) : QObject(parent)
 {
@@ -32,8 +33,7 @@ void robot::initAndStartRobot(std::string ipaddress)
 #endif
     ///ked je vsetko nasetovane tak to tento prikaz spusti (ak nieco nieje setnute,tak to normalne nenastavi.cize ak napr nechcete kameru,vklude vsetky info o nej vymazte)
     robotCom.robotStart();
-
-
+    controller.init(MIN_VEL, MAX_VEL, MIN_ANG_VEL, MAX_ANG_VEL, MAX_A, MAX_E);
 }
 
 void robot::setSpeedVal(double forw, double rots)
@@ -94,22 +94,14 @@ int robot::processThisRobot(TKobukiData robotdata)
         /// vtedy ale odporucam pouzit mutex, aby sa vam nestalo ze budete pocas vypisovania prepisovat niekde inde
 
     }
-    ///---tu sa posielaju rychlosti do robota... vklude zakomentujte ak si chcete spravit svoje
-    if(useDirectCommands==0)
-    {
-        if(forwardspeed==0 && rotationspeed!=0)
-            robotCom.setRotationSpeed(rotationspeed);
-        else if(forwardspeed!=0 && rotationspeed==0)
-            robotCom.setTranslationSpeed(forwardspeed);
-        else if((forwardspeed!=0 && rotationspeed!=0))
-            robotCom.setArcSpeed(forwardspeed,forwardspeed/rotationspeed);
-        else
-            robotCom.setTranslationSpeed(0);
-    }
+
     datacounter++;
 
-    return 0;
+    controller.update(1 / 40.0);
 
+    setSpeed(controller.getCmdVel() * M_TO_MM, controller.getCmdAngVel());
+
+    return 0;
 }
 
 int robot::processThisAMCLPosition(float x, float y, float theta)
