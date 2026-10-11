@@ -27,7 +27,6 @@ void Controller::update(double dt)
     // new speed command
     lin_vel_acc_ = lin_vel_acc_ + dt * a_clamped;
     ang_vel_acc_ = ang_vel_acc_ + dt * epsilon_clamped;
-    std::cout << "vel: " << lin_vel_acc_ << ", ang vel: " << ang_vel_acc_ << std::endl;
 }
 
 void Controller::init(double lin_vel_min,

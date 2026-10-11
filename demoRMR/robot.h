@@ -6,6 +6,8 @@
 #include "librobot.h"
 #ifndef DISABLE_OPENCV
 #include "controller.hpp"
+#include "gesture.hpp"
+
 #include "opencv2/core/utility.hpp"
 #include "opencv2/highgui/highgui.hpp"
 #include "opencv2/imgcodecs.hpp"
@@ -27,6 +29,7 @@ public:
     const double M_TO_MM = 1000;
 
     Controller controller;
+    GestureParser gesture_parser;
     bool startLoging;
     explicit robot(QObject *parent = nullptr);
 
@@ -54,7 +57,7 @@ private:
     double fi;
 
     const double MAX_VEL = 0.4, MIN_VEL = -0.4, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
-    const double MAX_A = 1, MAX_E = 0.1;
+    const double MAX_A = 1, MAX_E = 1;
 
     ///-----------------------------
     /// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot

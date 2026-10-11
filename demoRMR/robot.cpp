@@ -97,6 +97,15 @@ int robot::processThisRobot(TKobukiData robotdata)
 
     datacounter++;
 
+    if (!gesture_parser.isValid()) {
+        controller.setLinVel(0);
+        controller.setAngVel(0);
+    } else {
+        controller.setLinVel(gesture_parser.getRightHandDelta());
+        controller.setAngVel(-gesture_parser.getLeftHandDelta());
+    }
+    //TODO: define gain constants for controls.
+
     controller.update(1 / 40.0);
 
     setSpeed(controller.getCmdVel() * M_TO_MM, controller.getCmdAngVel());

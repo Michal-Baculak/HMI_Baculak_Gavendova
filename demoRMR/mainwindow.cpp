@@ -136,6 +136,10 @@ void MainWindow::paintEvent(QPaintEvent *event)
             if(rect.contains(xp,yp))
                 painter.drawEllipse(QPoint(xp, yp),2,2);
         }
+        _robot.gesture_parser.process(skeleJoints);
+        // std::cout << "left hand closed: " << _robot.gesture_parser.isLeftHandClosed()
+        // << ", right hand closed: " << _robot.gesture_parser.isRightHandClosed()
+        // << std::endl;
     }
 #endif
 }

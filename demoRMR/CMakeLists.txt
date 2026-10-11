@@ -7,6 +7,8 @@ add_executable(demoRMR
     robot.h
     controller.hpp
     controller.cpp
+    gesture.hpp
+    gesture.cpp
 )
 
 target_include_directories(demoRMR PRIVATE
