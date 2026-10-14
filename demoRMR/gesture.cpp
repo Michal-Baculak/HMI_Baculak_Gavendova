@@ -1,8 +1,21 @@
 #include "gesture.hpp"
 #include "skeleton.h"
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 namespace
 {
+double applyVelocityProfile(double input, VelocityProfile profile, double strength)
+{
+    const double value = std::max(-1.0, std::min(1.0, input));
+    if (profile == VelocityProfile::Linear || strength <= 0.0) {
+        return value;
+    }
+
+    const double magnitude = std::expm1(strength * std::abs(value)) / std::expm1(strength);
+    return std::copysign(magnitude, value);
+}
+
 Point mean(const Point (&points)[20])
 {
     Point center{};
@@ -155,14 +168,20 @@ Point getHandDelta(HandState hand)
 
 double GestureParser::getLeftHandDelta()
 {
-    if (left_hand_.is_closed)
-        return getHandDelta(left_hand_).x;
+    if (left_hand_.is_closed) {
+        const double output = getHandDelta(left_hand_).x / (LEFT_HAND_CONTROL_SPAN / 2.0);
+        return applyVelocityProfile(output, LEFT_HAND_VELOCITY_PROFILE,
+                                    LEFT_HAND_EXPONENTIAL_STRENGTH);
+    }
     return 0;
 }
 
 double GestureParser::getRightHandDelta()
 {
-    if (right_hand_.is_closed)
-        return getHandDelta(right_hand_).y;
+    if (right_hand_.is_closed) {
+        const double output = getHandDelta(right_hand_).y / (RIGHT_HAND_CONTROL_SPAN / 2.0);
+        return applyVelocityProfile(output, RIGHT_HAND_VELOCITY_PROFILE,
+                                    RIGHT_HAND_EXPONENTIAL_STRENGTH);
+    }
     return 0;
 }

@@ -56,8 +56,8 @@ private:
     double y;
     double fi;
 
-    const double MAX_VEL = 0.4, MIN_VEL = -0.4, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
-    const double MAX_A = 1, MAX_E = 1;
+    const double MAX_VEL = 1.0, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
+    const double MAX_A = 2.0, MAX_E = 5 * PI;
 
     ///-----------------------------
     /// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot

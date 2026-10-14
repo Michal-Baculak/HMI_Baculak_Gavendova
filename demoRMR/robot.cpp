@@ -101,10 +101,10 @@ int robot::processThisRobot(TKobukiData robotdata)
         controller.setLinVel(0);
         controller.setAngVel(0);
     } else {
-        controller.setLinVel(gesture_parser.getRightHandDelta());
-        controller.setAngVel(-gesture_parser.getLeftHandDelta());
+        controller.setLinVel(gesture_parser.getRightHandDelta() * MAX_VEL);
+        controller.setAngVel(-gesture_parser.getLeftHandDelta() * MAX_ANG_VEL);
     }
-    //TODO: define gain constants for controls.
+    //TODO: define gay constants for controls.
 
     controller.update(1 / 40.0);
 
