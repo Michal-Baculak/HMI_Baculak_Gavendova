@@ -1,0 +1,142 @@
+#include "lidar_view.h"
+
+#include <QPainter>
+#include <QTimer>
+#include <algorithm>
+#include <cmath>
+
+LidarView::LidarView(QWidget* parent) : QWidget(parent)
+{
+    setMinimumSize(600, 450);
+    QTimer* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, QOverload<>::of(&LidarView::update));
+    timer->start(100);
+}
+
+void LidarView::setFrame(const LidarFrame& frame)
+{
+    frame_ = frame;
+    has_frame_ = true;
+    frame_age_.restart();
+    update();
+}
+
+void LidarView::clearScan()
+{
+    frame_ = LidarFrame();
+    has_frame_ = false;
+    has_raw_ = false;
+    raw_base_points_.clear();
+    robot_pose_ = navigation::Pose2D();
+    update();
+}
+
+void LidarView::setRawScan(const LaserMeasurement& scan)
+{
+    raw_base_points_.clear();
+    if (scan.numberOfScans <= 0 || scan.numberOfScans > 1000) {
+        has_raw_ = false;
+        update();
+        return;
+    }
+    const navigation::Pose2D& mount = settings_.deskew.laser_in_base;
+    for (int i = 0; i < scan.numberOfScans; ++i) {
+        const double range = scan.Data[i].scanDistance * 0.001;
+        const double angle = mount.heading + settings_.lidar_angle_sign * scan.Data[i].scanAngle *
+            3.14159265358979323846 / 180.0;
+        if (!std::isfinite(range) || !std::isfinite(angle) ||
+            range < settings_.deskew.min_range || range > settings_.deskew.max_range) continue;
+        navigation::Point2D point;
+        point.x = mount.x + range * std::cos(angle);
+        point.y = mount.y + range * std::sin(angle);
+        raw_base_points_.push_back(point);
+    }
+    has_raw_ = true;
+    raw_age_.restart();
+    update();
+}
+
+void LidarView::setNavigationSettings(const NavigationSettings& settings)
+{
+    settings_ = settings;
+    clearScan();
+}
+
+void LidarView::setRobotPose(double x, double y, double heading)
+{
+    robot_pose_.x = x;
+    robot_pose_.y = y;
+    robot_pose_.heading = heading;
+    update();
+}
+
+void LidarView::setRawVisible(bool visible) { show_raw_ = visible; update(); }
+void LidarView::setDeskewedVisible(bool visible) { show_deskewed_ = visible; update(); }
+void LidarView::setViewRange(double meters) { view_range_ = std::max(0.5, meters); update(); }
+void LidarView::setCamera(const QImage& image) { camera_ = image; update(); }
+void LidarView::setCameraVisible(bool visible) { show_camera_ = visible; update(); }
+void LidarView::setSkeletonPoints(const std::vector<QPointF>& points) { skeleton_points_ = points; update(); }
+
+void LidarView::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.fillRect(rect(), QColor(16, 24, 32));
+    if (show_camera_ && !camera_.isNull()) {
+        painter.drawImage(rect(), camera_);
+    } else {
+        const QPointF center(width() / 2.0, height() / 2.0);
+        const double scale = std::min(width(), height()) / (2.0 * view_range_);
+        const double cosine = std::cos(robot_pose_.heading);
+        const double sine = std::sin(robot_pose_.heading);
+        const auto screen = [&](const navigation::Point2D& point) {
+            const double dx = point.x - robot_pose_.x;
+            const double dy = point.y - robot_pose_.y;
+            const double forward = cosine * dx + sine * dy;
+            const double left = -sine * dx + cosine * dy;
+            return QPointF(center.x() - left * scale, center.y() - forward * scale);
+        };
+        painter.setPen(QColor(42, 58, 70));
+        for (int meter = -static_cast<int>(view_range_); meter <= static_cast<int>(view_range_); ++meter) {
+            painter.drawLine(QPointF(center.x() + meter * scale, 0), QPointF(center.x() + meter * scale, height()));
+            painter.drawLine(QPointF(0, center.y() + meter * scale), QPointF(width(), center.y() + meter * scale));
+        }
+        if (show_raw_) {
+            if (has_raw_ && raw_age_.elapsed() > 500) painter.setOpacity(0.3);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(95, 175, 255));
+            // Raw points are in base and require no timestamp or odometry history.
+            for (const navigation::Point2D& point : raw_base_points_) {
+                painter.drawEllipse(QPointF(center.x() - point.y * scale,
+                                           center.y() - point.x * scale), 2.5, 2.5);
+            }
+            painter.setOpacity(1.0);
+        }
+        const bool stale = has_frame_ && frame_age_.elapsed() > 500;
+        if (show_deskewed_) {
+            if (stale) painter.setOpacity(0.3);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(80, 235, 155));
+            for (const navigation::DeskewedRay& ray : frame_.corrected.rays) painter.drawEllipse(screen(ray.endpoint), 1.8, 1.8);
+        }
+        painter.setOpacity(1.0);
+        painter.setPen(QPen(QColor(235, 120, 100), 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(center, 0.22 * scale, 0.22 * scale);
+        painter.drawLine(center, QPointF(center.x(), center.y() - 0.4 * scale));
+        painter.setPen(QColor(195, 210, 220));
+        painter.drawText(12, 22, "Blue: raw  |  Green: deskewed  |  Grid: 1 m  |  Forward: up");
+        const QString raw_state = !has_raw_ ? "Raw: waiting for lidar packets" :
+            QString("Raw: %1 points, age %2 ms").arg(static_cast<int>(raw_base_points_.size())).arg(raw_age_.elapsed());
+        const QString deskew_state = !has_frame_ ? "Deskew: waiting for pose coverage" :
+            QString("Deskew: %1 points, age %2 ms%3").arg(static_cast<int>(frame_.corrected.rays.size()))
+                .arg(frame_age_.elapsed()).arg(stale ? " (stale)" : "");
+        painter.drawText(12, height() - 30, raw_state);
+        painter.drawText(12, height() - 12, deskew_state);
+    }
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(255, 100, 100));
+    for (const QPointF& point : skeleton_points_) {
+        painter.drawEllipse(QPointF((1 - point.x()) * width(), point.y() * height()), 2.0, 2.0);
+    }
+}

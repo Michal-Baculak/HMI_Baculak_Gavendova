@@ -1,3 +1,5 @@
+add_subdirectory(navigation)
+
 add_executable(demoRMR
     main.cpp
     mainwindow.cpp
@@ -9,6 +11,10 @@ add_executable(demoRMR
     controller.cpp
     gesture.hpp
     gesture.cpp
+    navigation_worker.h
+    navigation_worker.cpp
+    lidar_view.h
+    lidar_view.cpp
 )
 
 target_include_directories(demoRMR PRIVATE
@@ -18,6 +24,7 @@ target_include_directories(demoRMR PRIVATE
 
 target_link_libraries(demoRMR PRIVATE
     demoRMR_build_options
+    navigation_layers
     librobot
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Gui
@@ -63,3 +70,15 @@ set_target_properties(demoRMR PROPERTIES
 )
 
 install(TARGETS demoRMR RUNTIME DESTINATION bin)
+
+option(DEMORMR_BUILD_TESTS "Build live lidar integration tests" OFF)
+if(DEMORMR_BUILD_TESTS)
+    add_executable(live_lidar_tests
+        tests/live_lidar_tests.cpp
+        navigation_worker.h navigation_worker.cpp
+        lidar_view.h lidar_view.cpp
+    )
+    target_include_directories(live_lidar_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(live_lidar_tests PRIVATE navigation_layers librobot
+        Qt${QT_VERSION_MAJOR}::Widgets)
+endif()

@@ -1,6 +1,13 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include <QPainter>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QMessageBox>
 #include <math.h>
 ///TOTO JE DEMO PROGRAM...AK SI HO NASIEL NA PC V LABAKU NEPREPISUJ NIC,ALE SKOPIRUJ SI MA NIEKAM DO INEHO FOLDERA
 /// AK HO MAS Z GITU A ROBIS NA LABAKOVOM PC, TAK SI HO VLOZ DO FOLDERA KTORY JE JASNE ODLISITELNY OD TVOJICH KOLEGOV
@@ -17,10 +24,31 @@ MainWindow::MainWindow(QWidget *parent) :
 {
 
     //tu je napevno nastavena ip. treba zmenit na to co ste si zadali do text boxu alebo nejaku inu pevnu. co bude spravna
-    ipaddress = "192.168.1.11"; // "127.0.0.1"; //
+    // ipaddress = "192.168.1.11"; // "127.0.0.1"; //
+    ipaddress = "127.0.0.1"; //"192.168.1.11"; //
     //"192.168.1.15";toto je na niektory realny robot.. na lokal budete davat "127.0.0.1"
 
     ui->setupUi(this);
+    connect(&_robot, &robot::publishPosition, this, &MainWindow::setUiValues);
+    connect(&_robot, &robot::publishPosition, ui->widget, &LidarView::setRobotPose);
+    connect(&_robot, &robot::publishDeskewedLidar, ui->widget, &LidarView::setFrame);
+    connect(&_robot, &robot::publishLidar, ui->widget, &LidarView::setRawScan);
+    connect(&_robot, &robot::resetLidarDisplay, ui->widget, &LidarView::clearScan);
+    connect(&_robot, &robot::publishNavigationStatus, this, [this](const QString& text) {
+        ui->statusBar->showMessage(text);
+        ui->label_navigation_status->setText(text);
+    });
+    connect(ui->checkBox_raw_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setRawVisible);
+    connect(ui->checkBox_deskewed_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setDeskewedVisible);
+    connect(ui->button_lidar_settings, &QPushButton::clicked, this, &MainWindow::configureNavigation);
+#ifndef DISABLE_OPENCV
+    connect(&_robot, &robot::publishCamera, this, &MainWindow::paintThisCamera);
+#endif
+#ifndef DISABLE_SKELETON
+    connect(&_robot, &robot::publishSkeleton, this, &MainWindow::paintThisSkeleton);
+#endif
+    connect(ui->checkBox_gesture_control, &QCheckBox::toggled,
+            &_robot, &robot::setGestureControlEnabled);
     QSlider *sliders[] = {
         ui->horizontalSlider_speed, ui->horizontalSlider_accel,
         ui->horizontalSlider_ang_vel, ui->horizontalSlider_ang_acc,
@@ -41,15 +69,12 @@ MainWindow::MainWindow(QWidget *parent) :
             this, &MainWindow::loadGestureSettings);
     loadRegulatorLimits();
     loadGestureSettings();
-    datacounter=0;
 #ifndef DISABLE_OPENCV
-    actIndex=-1;
     useCamera1=false;
 
 #endif
 
 
-    datacounter=0;
 _robot.startLoging=false;
 
 }
@@ -58,113 +83,6 @@ MainWindow::~MainWindow()
 {
     delete ui;
 }
-
-void MainWindow::paintEvent(QPaintEvent *event)
-{
-    QPainter painter(this);
-    ///prekreslujem obrazovku len vtedy, ked viem ze mam nove data. paintevent sa
-    /// moze pochopitelne zavolat aj z inych dovodov, napriklad zmena velkosti okna
-    painter.setBrush(Qt::black);//cierna farba pozadia(pouziva sa ako fill pre napriklad funkciu drawRect)
-    QPen pero;
-    pero.setStyle(Qt::SolidLine);//styl pera - plna ciara
-    pero.setWidth(3);//hrubka pera -3pixely
-    pero.setColor(Qt::green);//farba je zelena
-    QRect rect;
-    rect= ui->widget->geometry();//ziskate porametre stvorca,do ktoreho chcete kreslit
-    rect.translate(0,15);
-    painter.drawRect(rect);
-#ifndef DISABLE_OPENCV
-    if(useCamera1==true && actIndex>-1)/// ak zobrazujem data z kamery a aspon niektory frame vo vectore je naplneny
-    {
-        std::cout<<actIndex<<std::endl;
-        QImage image = QImage((uchar*)frame[actIndex].data, frame[actIndex].cols, frame[actIndex].rows, frame[actIndex].step, QImage::Format_RGB888  );//kopirovanie cvmat do qimage
-        painter.drawImage(rect,image.rgbSwapped());
-    }
-    else
-#endif
-    {
-        if(updateLaserPicture==1) ///ak mam nove data z lidaru
-        {
-            updateLaserPicture=0;
-
-
-            pero.setColor(Qt::red);//farba je zelena
-            painter.setPen(pero);
-            painter.drawEllipse(QPoint(rect.width()/2+rect.topLeft().x(), rect.height()/2+rect.topLeft().y()),15,15);
-            painter.drawLine(QPoint(rect.width()/2+rect.topLeft().x(), rect.height()/2+rect.topLeft().y()),QPoint(rect.width()/2+rect.topLeft().x(), rect.height()/2+rect.topLeft().y()-15));
-            pero.setColor(Qt::green);//farba je zelena
-            painter.setPen(pero);
-            //teraz tu kreslime random udaje... vykreslite to co treba... t.j. data z lidaru
-            //   std::cout<<copyOfLaserData.numberOfScans<<std::endl;
-            #ifdef DISABLE_AMCL
-            for(int k=0;k<copyOfLaserData.numberOfScans;k++)
-            {
-                int dist=copyOfLaserData.Data[k].scanDistance/20; ///vzdialenost nahodne predelena 20 aby to nejako vyzeralo v okne.. zmen podla uvazenia
-                int xp=rect.width()-(rect.width()/2+dist*2*sin((360.0-copyOfLaserData.Data[k].scanAngle)*3.14159/180.0))+rect.topLeft().x(); //prepocet do obrazovky
-                int yp=rect.height()-(rect.height()/2+dist*2*cos((360.0-copyOfLaserData.Data[k].scanAngle)*3.14159/180.0))+rect.topLeft().y();//prepocet do obrazovky
-                if(rect.contains(xp,yp))//ak je bod vo vnutri nasho obdlznika tak iba vtedy budem chciet kreslit
-                    painter.drawEllipse(QPoint(xp, yp),2,2);
-            }
-#else
-           int rows = static_cast<int>(_robot.getAmclMap().height);
-            int cols = static_cast<int>(_robot.getAmclMap().width);
-
-            double cellWidth  = static_cast<double>(rect.width()) / cols;
-            double cellHeight = static_cast<double>(rect.height()) / rows;
-
-            for (int r = 0; r < rows; ++r) {
-                for (int c = 0; c < cols; ++c) {
-                    QRectF cellRect(c * cellWidth+rect.topLeft().x(), r * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
-
-                    if (_robot.getAmclMap().distanceField[_robot.getAmclMap().index(c,r)]==1)
-                        painter.setBrush( QColor(0, 200, 0));  // green
-                    else
-                        painter.setBrush( Qt::black);
-
-                    painter.setPen(QColor(100, 100, 100)); // light gray lines
-                    painter.drawRect(cellRect);
-
-                }
-            }
-
-            float robotXp=_robot.getBestParticle().x;
-            float robotYp=_robot.getBestParticle().y;
-            float robotThetaP=_robot.getBestParticle().theta;
-            painter.setPen(QColor(200, 0, 0)); // light gray lines
-            for(int k=0;k<copyOfLaserData.numberOfScans;k++)
-            {
-                float angleRad = robotThetaP -( copyOfLaserData.Data[k].scanAngle) * 3.14159 / 180.0f;
-                float lx = robotXp + copyOfLaserData.Data[k].scanDistance * std::cos(angleRad);
-                float ly = robotYp + copyOfLaserData.Data[k].scanDistance * std::sin(angleRad);
-                int gx, gy;
-                _robot.getGridCoordinates(lx, ly, gx, gy);
-                //_robot.robotCom.amcld.worldToGrid(lx, ly, gx, gy, _robot.robotCom.amclmap);
-                QRectF cellRect(gx * cellWidth+rect.topLeft().x(), gy * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
-                 painter.drawRect(cellRect);
-
-            }
-#endif
-        }
-    }
-#ifndef DISABLE_SKELETON
-    if(updateSkeletonPicture==1 )
-    {
-        painter.setPen(Qt::red);
-        for(int i=0;i<75;i++)
-        {
-            int xp=rect.width()-rect.width() * skeleJoints.joints[i].x+rect.topLeft().x();
-            int yp= (rect.height() *skeleJoints.joints[i].y)+rect.topLeft().y();
-            if(rect.contains(xp,yp))
-                painter.drawEllipse(QPoint(xp, yp),2,2);
-        }
-        _robot.gesture_parser.process(skeleJoints);
-        // std::cout << "left hand closed: " << _robot.gesture_parser.isLeftHandClosed()
-        // << ", right hand closed: " << _robot.gesture_parser.isRightHandClosed()
-        // << std::endl;
-    }
-#endif
-}
-
 
 /// toto je slot. niekde v kode existuje signal, ktory je prepojeny. pouziva sa napriklad (v tomto pripade) ak chcete dostat data z jedneho vlakna (robot) do ineho (ui)
 /// prepojenie signal slot je vo funkcii  on_pushButton_9_clicked
@@ -190,18 +108,8 @@ void MainWindow::on_pushButton_9_clicked() //start button
 
 
 
-    connect(&_robot,SIGNAL(publishPosition(double,double,double)),this,SLOT(setUiValues(double,double,double)));
-    connect(&_robot,SIGNAL(publishLidar(const LaserMeasurement &)),this,SLOT(paintThisLidar(const LaserMeasurement &)));
-#ifndef DISABLE_OPENCV
-    connect(&_robot,SIGNAL(publishCamera(const cv::Mat &)),this,SLOT(paintThisCamera(const cv::Mat &)));
-#endif
-#ifndef DISABLE_SKELETON
-    connect(&_robot,SIGNAL(publishSkeleton(const skeleton &)),this,SLOT(paintThisSkeleton(const skeleton &)));
-#endif
-#ifndef DISABLE_AMCL
-    connect(&_robot,SIGNAL(publishAMCLPosition(double,double,double)),this,SLOT(setUiAMCLValues(double,double,double)));
-#endif
     _robot.initAndStartRobot(ipaddress);
+    ui->pushButton_9->setEnabled(false);
 
     #ifndef DISABLE_JOYSTICK
         instance = QJoysticks::getInstance();
@@ -213,6 +121,7 @@ void MainWindow::on_pushButton_9_clicked() //start button
         double forw=0, rot=0;
         if(/*js==0 &&*/ axis==1){forw=-value*300;}
         if(/*js==0 &&*/ axis==0){rot=-value*(3.14159/2.0);}
+        ui->checkBox_gesture_control->setChecked(false);
         this->_robot.setSpeedVal(forw,rot);
     }
     );
@@ -221,34 +130,32 @@ void MainWindow::on_pushButton_9_clicked() //start button
 
 void MainWindow::on_pushButton_2_clicked() //forward
 {
-    //pohyb dopredu
-    // _robot.setSpeed(500,0);
-    _robot.controller.setLinVel(0.5);
+    ui->checkBox_gesture_control->setChecked(false);
+    _robot.setSpeedVal(500, 0);
 }
 
 void MainWindow::on_pushButton_3_clicked() //back
 {
-    // _robot.setSpeed(-250,0);
-    _robot.controller.setLinVel(-0.5);
+    ui->checkBox_gesture_control->setChecked(false);
+    _robot.setSpeedVal(-500, 0);
 }
 
 void MainWindow::on_pushButton_6_clicked() //left
 {
-    // _robot.setSpeed(0,3.14159/2);
-    _robot.controller.setAngVel(3.14159 / 2);
+    ui->checkBox_gesture_control->setChecked(false);
+    _robot.setSpeedVal(0, 3.14159 / 2);
 }
 
 void MainWindow::on_pushButton_5_clicked()//right
 {
-    // _robot.setSpeed(0,-3.14159/2);
-    _robot.controller.setAngVel(-3.14159 / 2);
+    ui->checkBox_gesture_control->setChecked(false);
+    _robot.setSpeedVal(0, -3.14159 / 2);
 }
 
 void MainWindow::on_pushButton_4_clicked() //stop
 {
-    // _robot.setSpeed(0,0);
-    _robot.controller.setAngVel(0);
-    _robot.controller.setLinVel(0);
+    ui->checkBox_gesture_control->setChecked(false);
+    _robot.setSpeedVal(0, 0);
 }
 
 void MainWindow::on_pushButton_clicked()
@@ -259,12 +166,14 @@ void MainWindow::on_pushButton_clicked()
         useCamera1=false;
 
         ui->pushButton->setText("use camera");
+        ui->widget->setCameraVisible(false);
     }
     else
     {
         useCamera1=true;
 
         ui->pushButton->setText("use laser");
+        ui->widget->setCameraVisible(true);
     }
 #endif
 }
@@ -272,15 +181,6 @@ void MainWindow::on_pushButton_clicked()
 
 
 
-
-int MainWindow::paintThisLidar(const LaserMeasurement &laserData)
-{
-    memcpy( &copyOfLaserData,&laserData,sizeof(LaserMeasurement));
-    updateLaserPicture=1;
-
-    update();
-    return 0;
-}
 
 #ifndef DISABLE_OPENCV
 
@@ -289,12 +189,9 @@ int MainWindow::paintThisLidar(const LaserMeasurement &laserData)
 int MainWindow::paintThisCamera(const cv::Mat &cameraData)
 {
 
-    cameraData.copyTo(frame[(actIndex+1)%3]);//kopirujem do nasej strukury
-    actIndex=(actIndex+1)%3;//aktualizujem kde je nova fotka
-
-
-    updateLaserPicture=1;
-
+    const QImage image(cameraData.data, cameraData.cols, cameraData.rows,
+                       static_cast<int>(cameraData.step), QImage::Format_RGB888);
+    ui->widget->setCamera(image.rgbSwapped().copy());
     return 0;
 }
 #endif
@@ -302,9 +199,13 @@ int MainWindow::paintThisCamera(const cv::Mat &cameraData)
 #ifndef DISABLE_SKELETON
 int MainWindow::paintThisSkeleton(const skeleton &skeledata)
 {
-    memcpy(&skeleJoints,&skeledata,sizeof(skeleton));
-
-    updateSkeletonPicture=1;
+    _robot.updateGestures(skeledata);
+    std::vector<QPointF> points;
+    for (int i = 0; i < 75; ++i) {
+        const klb& joint = skeledata.joints[i];
+        if (joint.x > 0 && joint.y > 0) points.push_back(QPointF(joint.x, joint.y));
+    }
+    ui->widget->setSkeletonPoints(points);
     return 0;
 }
 #endif
@@ -342,4 +243,74 @@ void MainWindow::loadGestureSettings()
     _robot.gesture_parser.setExponentialStrengths(leftStrength, rightStrength);
     ui->label_left_steepness->setText(QString("Left Hand Steepness: %1").arg(leftStrength, 0, 'f', 2));
     ui->label_right_steepness->setText(QString("Right Hand Steepness: %1").arg(rightStrength, 0, 'f', 2));
+}
+
+void MainWindow::configureNavigation()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle("Odometry and lidar settings");
+    QFormLayout* form = new QFormLayout(&dialog);
+    QLabel* note = new QLabel("Robot and lidar must use the same acquisition clock.\n"
+                             "Applying settings resets odometry and pending scans.", &dialog);
+    form->addRow(note);
+    QComboBox* units = new QComboBox(&dialog);
+    units->addItem("Microseconds (verified default)", 0.000001);
+    units->addItem("Milliseconds", 0.001);
+    units->addItem("Seconds", 1.0);
+    units->setCurrentIndex(units->findData(navigation_settings_.seconds_per_tick));
+    form->addRow("Shared timestamp unit", units);
+    QComboBox* direction = new QComboBox(&dialog);
+    direction->addItem("Clockwise (existing convention)", -1.0);
+    direction->addItem("Counterclockwise", 1.0);
+    direction->setCurrentIndex(direction->findData(navigation_settings_.lidar_angle_sign));
+    form->addRow("Positive lidar angles", direction);
+
+    const auto number = [&](const QString& label, double value, double low, double high, int decimals) {
+        QDoubleSpinBox* input = new QDoubleSpinBox(&dialog);
+        input->setRange(low, high);
+        input->setDecimals(decimals);
+        input->setSingleStep(std::pow(10.0, -decimals));
+        input->setValue(value);
+        form->addRow(label, input);
+        return input;
+    };
+    QDoubleSpinBox* mount_x = number("Laser forward offset (m)", navigation_settings_.deskew.laser_in_base.x, -2, 2, 3);
+    QDoubleSpinBox* mount_y = number("Laser left offset (m)", navigation_settings_.deskew.laser_in_base.y, -2, 2, 3);
+    QDoubleSpinBox* mount_yaw = number("Laser counterclockwise yaw (degrees)",
+        navigation_settings_.deskew.laser_in_base.heading * 180.0 / PI, -180, 180, 1);
+    QDoubleSpinBox* left_scale = number("Left encoder (mm/tick)",
+        navigation_settings_.odometry.left_meters_per_tick * 1000, 0.001, 10, 8);
+    QDoubleSpinBox* right_scale = number("Right encoder (mm/tick)",
+        navigation_settings_.odometry.right_meters_per_tick * 1000, 0.001, 10, 8);
+    QDoubleSpinBox* separation = number("Wheel separation (m)", navigation_settings_.odometry.wheel_separation, 0.05, 2, 3);
+    QDoubleSpinBox* min_range = number("Minimum lidar range (m)", navigation_settings_.deskew.min_range, 0.01, 2, 2);
+    QDoubleSpinBox* max_range = number("Maximum lidar range (m)", navigation_settings_.deskew.max_range, 0.1, 50, 2);
+    QDoubleSpinBox* view_range = number("View half-range (m)", lidar_view_range_, 1, 30, 1);
+    QCheckBox* gyro = new QCheckBox("Use gyro heading increments (0.01 degree units)", &dialog);
+    gyro->setChecked(navigation_settings_.odometry.use_gyro_heading);
+    form->addRow(gyro);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (min_range->value() > max_range->value()) {
+        QMessageBox::warning(this, "Invalid range", "Minimum range must not exceed maximum range.");
+        return;
+    }
+    navigation_settings_.seconds_per_tick = units->currentData().toDouble();
+    navigation_settings_.lidar_angle_sign = direction->currentData().toDouble();
+    navigation_settings_.deskew.laser_in_base.x = mount_x->value();
+    navigation_settings_.deskew.laser_in_base.y = mount_y->value();
+    navigation_settings_.deskew.laser_in_base.heading = mount_yaw->value() * PI / 180.0;
+    navigation_settings_.deskew.min_range = min_range->value();
+    navigation_settings_.deskew.max_range = max_range->value();
+    navigation_settings_.odometry.left_meters_per_tick = left_scale->value() / 1000;
+    navigation_settings_.odometry.right_meters_per_tick = right_scale->value() / 1000;
+    navigation_settings_.odometry.wheel_separation = separation->value();
+    navigation_settings_.odometry.use_gyro_heading = gyro->isChecked();
+    lidar_view_range_ = view_range->value();
+    ui->widget->setViewRange(lidar_view_range_);
+    ui->widget->setNavigationSettings(navigation_settings_);
+    _robot.configureNavigation(navigation_settings_);
 }
