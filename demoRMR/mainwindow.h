@@ -72,8 +72,9 @@ public:
 #endif
     void on_pushButton_10_clicked();
 
-private:
 
+
+private:
     robot _robot;
     //--skuste tu nic nevymazat... pridavajte co chcete, ale pri odoberani by sa mohol stat nejaky drobny problem, co bude vyhadzovat chyby
     Ui::MainWindow *ui;
@@ -93,7 +94,8 @@ private:
 #ifndef DISABLE_AMCL
      void setUiAMCLValues(double robotX,double robotY,double robotFi);
 #endif
-
+     void loadRegulatorLimits();
+     void loadGestureSettings();
 };
 
 #endif // MAINWINDOW_H

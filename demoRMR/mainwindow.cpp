@@ -17,10 +17,30 @@ MainWindow::MainWindow(QWidget *parent) :
 {
 
     //tu je napevno nastavena ip. treba zmenit na to co ste si zadali do text boxu alebo nejaku inu pevnu. co bude spravna
-    ipaddress = "192.168.1.15"; // "127.0.0.1";
+    ipaddress = "192.168.1.11"; // "127.0.0.1"; //
     //"192.168.1.15";toto je na niektory realny robot.. na lokal budete davat "127.0.0.1"
 
     ui->setupUi(this);
+    QSlider *sliders[] = {
+        ui->horizontalSlider_speed, ui->horizontalSlider_accel,
+        ui->horizontalSlider_ang_vel, ui->horizontalSlider_ang_acc,
+        ui->horizontalSlider_left_steepness, ui->horizontalSlider_right_steepness
+    };
+    for (QSlider *slider : sliders) {
+        slider->setRange(50, 150);
+        slider->setValue(100);
+        slider->setTickPosition(QSlider::TicksBelow);
+        slider->setTickInterval(50);
+    }
+    for (int i = 0; i < 4; ++i) {
+        connect(sliders[i], &QSlider::valueChanged, this, &MainWindow::loadRegulatorLimits);
+    }
+    connect(ui->horizontalSlider_left_steepness, &QSlider::valueChanged,
+            this, &MainWindow::loadGestureSettings);
+    connect(ui->horizontalSlider_right_steepness, &QSlider::valueChanged,
+            this, &MainWindow::loadGestureSettings);
+    loadRegulatorLimits();
+    loadGestureSettings();
     datacounter=0;
 #ifndef DISABLE_OPENCV
     actIndex=-1;
@@ -299,3 +319,27 @@ void MainWindow::on_pushButton_10_clicked()
 
 }
 
+void MainWindow::loadRegulatorLimits()
+{
+    const double speedScale = ui->horizontalSlider_speed->value() / 100.0;
+    const double accelScale = ui->horizontalSlider_accel->value() / 100.0;
+    const double angularSpeedScale = ui->horizontalSlider_ang_vel->value() / 100.0;
+    const double angularAccelScale = ui->horizontalSlider_ang_acc->value() / 100.0;
+    _robot.setControlLimits(speedScale, accelScale, angularSpeedScale, angularAccelScale);
+
+    ui->label_4->setText(QString("Max Speed: +%1 / -%2 m/s")
+                        .arg(0.70 * speedScale, 0, 'f', 2).arg(speedScale, 0, 'f', 2));
+    ui->label_5->setText(QString("Max Acceleration: %1 m/s²").arg(2.0 * accelScale, 0, 'f', 2));
+    ui->label_6->setText(QString("Max Angular Speed: %1 rad/s").arg(angularSpeedScale, 0, 'f', 2));
+    ui->label_7->setText(QString("Max Angular Acceleration: %1 rad/s²")
+                        .arg(5.0 * PI * angularAccelScale, 0, 'f', 2));
+}
+
+void MainWindow::loadGestureSettings()
+{
+    const double leftStrength = LEFT_HAND_EXPONENTIAL_STRENGTH * ui->horizontalSlider_left_steepness->value() / 100.0;
+    const double rightStrength = RIGHT_HAND_EXPONENTIAL_STRENGTH * ui->horizontalSlider_right_steepness->value() / 100.0;
+    _robot.gesture_parser.setExponentialStrengths(leftStrength, rightStrength);
+    ui->label_left_steepness->setText(QString("Left Hand Steepness: %1").arg(leftStrength, 0, 'f', 2));
+    ui->label_right_steepness->setText(QString("Right Hand Steepness: %1").arg(rightStrength, 0, 'f', 2));
+}

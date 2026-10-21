@@ -4,6 +4,7 @@
 robot::robot(QObject *parent) : QObject(parent)
 {
     startLoging=false;
+    controller.init(MIN_VEL, MAX_VEL, MIN_ANG_VEL, MAX_ANG_VEL, MAX_A, MAX_E);
     qRegisterMetaType<LaserMeasurement>("LaserMeasurement");
     #ifndef DISABLE_OPENCV
     qRegisterMetaType<cv::Mat>("cv::Mat");
@@ -33,7 +34,6 @@ void robot::initAndStartRobot(std::string ipaddress)
 #endif
     ///ked je vsetko nasetovane tak to tento prikaz spusti (ak nieco nieje setnute,tak to normalne nenastavi.cize ak napr nechcete kameru,vklude vsetky info o nej vymazte)
     robotCom.robotStart();
-    controller.init(MIN_VEL, MAX_VEL, MIN_ANG_VEL, MAX_ANG_VEL, MAX_A, MAX_E);
 }
 
 void robot::setSpeedVal(double forw, double rots)
@@ -97,12 +97,18 @@ int robot::processThisRobot(TKobukiData robotdata)
 
     datacounter++;
 
+    const double speedScale = speed_scale_.load();
+    const double angularSpeedScale = angular_speed_scale_.load();
+    controller.setLimits(MIN_VEL * speedScale, MAX_VEL * speedScale,
+                         MIN_ANG_VEL * angularSpeedScale, MAX_ANG_VEL * angularSpeedScale,
+                         MAX_A * accel_scale_.load(), MAX_E * angular_accel_scale_.load());
+
     if (!gesture_parser.isValid()) {
         controller.setLinVel(0);
         controller.setAngVel(0);
     } else {
-        controller.setLinVel(gesture_parser.getRightHandDelta() * MAX_VEL);
-        controller.setAngVel(-gesture_parser.getLeftHandDelta() * MAX_ANG_VEL);
+        controller.setLinVel(gesture_parser.getRightHandDelta() * MAX_VEL * speedScale);
+        controller.setAngVel(-gesture_parser.getLeftHandDelta() * MAX_ANG_VEL * angularSpeedScale);
     }
     //TODO: define gay constants for controls.
 
@@ -172,3 +178,12 @@ int robot::processThisSkeleton(skeleton skeledata)
     return 0;
 }
 #endif
+
+void robot::setControlLimits(double speedScale, double accelScale,
+                             double angularSpeedScale, double angularAccelScale)
+{
+    speed_scale_.store(speedScale);
+    accel_scale_.store(accelScale);
+    angular_speed_scale_.store(angularSpeedScale);
+    angular_accel_scale_.store(angularAccelScale);
+}

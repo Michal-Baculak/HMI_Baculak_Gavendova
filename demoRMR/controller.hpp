@@ -18,6 +18,9 @@ public:
               double ang_vel_max,
               double a_max,
               double e_max);
+    void setLimits(double lin_vel_min, double lin_vel_max,
+                   double ang_vel_min, double ang_vel_max,
+                   double a_max, double e_max);
     double getCmdVel() { return lin_vel_acc_; }
     double getCmdAngVel() { return ang_vel_acc_; }
 };

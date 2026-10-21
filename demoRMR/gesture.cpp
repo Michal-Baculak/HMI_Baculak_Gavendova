@@ -30,7 +30,7 @@ Point mean(const Point (&points)[20])
 
 double dispersion(const Point (&points)[20], const Point &center)
 {
-    double sum = 0;
+    double sum = 0.0;
     for (const Point &point : points) {
         const double dx = point.x - center.x;
         const double dy = point.y - center.y;
@@ -39,9 +39,7 @@ double dispersion(const Point (&points)[20], const Point &center)
     return sum / 20;
 }
 }
-
-GestureParser::GestureParser(double closed_threshold)
-    : closed_threshold_(closed_threshold)
+GestureParser::GestureParser()
 {
     right_hand_.wristID = jointnames::right_wrist;
     right_hand_.fingersID[0][0] = jointnames::right_thumb_cmc;
@@ -96,11 +94,24 @@ GestureParser::GestureParser(double closed_threshold)
     left_hand_.fingersID[4][3] = jointnames::left_pink_tip;
 }
 
-void GestureParser::setClosedThreshold(double threshold)
+bool GestureParser::isFistClosed(const HandState &hand, const Point (&points)[20],
+                                 const Point &center, const klb &wrist)
 {
-    closed_threshold_ = threshold;
-}
+    // Middle MCP is point 9 in the flattened finger array.
+    const double dx = points[9].x - wrist.x;
+    const double dy = points[9].y - wrist.y;
+    const double palm_length_squared = dx * dx + dy * dy;
+    if (palm_length_squared <= 0.0) {
+        return false;
+    }
 
+    const double normalized_dispersion = dispersion(points, center) / palm_length_squared;
+    std::cout << "normalized_dispersion: " << normalized_dispersion << std::endl;
+    if (hand.is_closed) {
+        return normalized_dispersion <= FIST_OPEN_DISPERSION_THRESHOLD;
+    }
+    return normalized_dispersion < FIST_CLOSE_DISPERSION_THRESHOLD;
+}
 void GestureParser::updateHand(HandState &hand, const skeleton &skel)
 {
     Point points[20];
@@ -112,9 +123,7 @@ void GestureParser::updateHand(HandState &hand, const skeleton &skel)
         }
     }
     Point hand_mean = mean(points);
-    double hand_dispersion = dispersion(points, hand_mean);
-    std::cout << "Hand dispersion: " << hand_dispersion << std::endl;
-    if (hand_dispersion < closed_threshold_) {
+    if (isFistClosed(hand, points, hand_mean, skel.joints[hand.wristID])) {
         if (!hand.is_closed) {
             // hand has just been closed
             hand.closure_point = hand_mean;
@@ -171,7 +180,7 @@ double GestureParser::getLeftHandDelta()
     if (left_hand_.is_closed) {
         const double output = getHandDelta(left_hand_).x / (LEFT_HAND_CONTROL_SPAN / 2.0);
         return applyVelocityProfile(output, LEFT_HAND_VELOCITY_PROFILE,
-                                    LEFT_HAND_EXPONENTIAL_STRENGTH);
+                                    left_exponential_strength_.load());
     }
     return 0;
 }
@@ -181,7 +190,15 @@ double GestureParser::getRightHandDelta()
     if (right_hand_.is_closed) {
         const double output = getHandDelta(right_hand_).y / (RIGHT_HAND_CONTROL_SPAN / 2.0);
         return applyVelocityProfile(output, RIGHT_HAND_VELOCITY_PROFILE,
-                                    RIGHT_HAND_EXPONENTIAL_STRENGTH);
+                                    right_exponential_strength_.load());
     }
     return 0;
+}
+
+void GestureParser::setExponentialStrengths(double left, double right)
+{
+    if (left >= 0.0 && right >= 0.0) {
+        left_exponential_strength_.store(left);
+        right_exponential_strength_.store(right);
+    }
 }

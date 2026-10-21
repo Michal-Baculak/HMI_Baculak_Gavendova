@@ -34,6 +34,8 @@ public:
     explicit robot(QObject *parent = nullptr);
 
     void initAndStartRobot(std::string ipaddress);
+    void setControlLimits(double speedScale, double accelScale,
+                          double angularSpeedScale, double angularAccelScale);
 
     //tato funkcia len nastavuje hodnoty.. posielaju sa v callbacku(dobre, kvoli asynchronnosti a zabezpeceniu,ze sa poslu len raz pri viacero prepisoch vramci callu)
     void setSpeedVal(double forw,double rots);
@@ -51,12 +53,17 @@ void publishSkeleton(const skeleton &skeledata);
 #endif
 private:
 
+    std::atomic<double> speed_scale_{1.0};
+    std::atomic<double> accel_scale_{1.0};
+    std::atomic<double> angular_speed_scale_{1.0};
+    std::atomic<double> angular_accel_scale_{1.0};
+
     /// toto su vase premenne na vasu odometriu
     double x;
     double y;
     double fi;
 
-    const double MAX_VEL = 1.0, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
+    const double MAX_VEL = 0.70, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
     const double MAX_A = 2.0, MAX_E = 5 * PI;
 
     ///-----------------------------
