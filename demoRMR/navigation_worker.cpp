@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 const double pi = 3.14159265358979323846;
@@ -13,7 +14,7 @@ const std::chrono::milliseconds max_scan_wait(250);
 
 NavigationWorker::NavigationWorker(QObject* parent)
     : QObject(parent), clock_(settings_.seconds_per_tick),
-      odometry_(settings_.odometry), deskewer_(settings_.deskew)
+      odometry_(settings_.odometry), deskewer_(settings_.deskew), mapper_(settings_.mapping)
 {
 }
 
@@ -32,6 +33,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         navigation::TimestampConverter clock(settings.seconds_per_tick);
         navigation::Odometry odometry(settings.odometry);
         navigation::ScanDeskewer deskewer(settings.deskew);
+        navigation::LocalMapper mapper(settings.mapping);
         if (settings.lidar_angle_sign != 1.0 && settings.lidar_angle_sign != -1.0) {
             emit statusUpdated("Invalid lidar angle direction");
             return;
@@ -40,6 +42,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         clock_ = clock;
         odometry_ = odometry;
         deskewer_ = deskewer;
+        mapper_ = std::move(mapper);
     } catch (const std::exception& error) {
         emit statusUpdated(QString("Invalid navigation settings: %1").arg(error.what()));
         return;
@@ -70,6 +73,7 @@ void NavigationWorker::processRobot(const TKobukiData& data)
         return;
     }
     poses_.add(odometry_.state());
+    mapper_.expire(sample.timestamp);
     if (had_previous) robot_interval_ = sample.timestamp - previous_time;
     const navigation::Pose2D& pose = odometry_.state().pose;
     emit positionUpdated(pose.x, pose.y, pose.heading);
@@ -163,11 +167,20 @@ void NavigationWorker::processPendingScans()
                 frame.raw_points.push_back(point);
             }
             last_published_time_ = frame.timestamp;
+            mapper_.integrate(frame.corrected, odometry_.state().pose);
+            frame.map = mapper_.snapshot();
             emit lidarReady(frame);
-            emit statusUpdated(QString("Deskew active: %1 rays, t=%2 s, dropped %3")
+            emit statusUpdated(QString("Deskew + map active: %1 rays, t=%2 s, dropped %3")
                 .arg(static_cast<int>(frame.corrected.rays.size())).arg(frame.timestamp, 0, 'f', 3)
                 .arg(dropped_scans_));
         }
         item = pending_.erase(item);
     }
+}
+
+void NavigationWorker::clearMap()
+{
+    mapper_.clear();
+    emit mapCleared();
+    emit statusUpdated("Map cleared; odometry retained");
 }

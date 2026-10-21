@@ -12,6 +12,7 @@ add_library(navigation_layers STATIC
     odometry.hpp odometry.cpp
     pose_history.hpp pose_history.cpp
     scan_deskewer.hpp scan_deskewer.cpp
+    local_mapper.hpp local_mapper.cpp
 )
 target_include_directories(navigation_layers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(navigation_layers PUBLIC cxx_std_11)
@@ -24,4 +25,8 @@ if(NAVIGATION_BUILD_TESTS)
     target_link_libraries(navigation_tests PRIVATE navigation_layers)
     set_target_properties(navigation_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME navigation_layers COMMAND navigation_tests)
+    add_executable(mapper_tests tests/mapper_tests.cpp)
+    target_link_libraries(mapper_tests PRIVATE navigation_layers)
+    set_target_properties(mapper_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME rolling_mapper COMMAND mapper_tests)
 endif()

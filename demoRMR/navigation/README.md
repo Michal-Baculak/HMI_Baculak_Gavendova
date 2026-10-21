@@ -5,6 +5,34 @@ The application feeds live robot/lidar callbacks into these layers through a ded
 `NavigationWorker`. Odometry updates X/Y/Rot; the lidar widget overlays independent
 raw points (blue) and deskewed points (green).
 
+## Rolling occupancy map
+
+`LocalMapper` integrates accepted deskewed rays on the same navigation worker.
+Defaults: 10 m square, 0.05 m cells, five-second observation lifetime. It uses a
+flat row-major grid in `odom`; the window shifts on cell boundaries after roughly
+one meter of robot travel, preserving overlap and initializing new cells as unknown.
+
+Clipped Bresenham rays mark free cells and valid in-map hit endpoints mark occupied
+cells. Hits outside the window never create obstacles on its edge. Log-odds changes
+are -0.4 for free and +0.85 for hits, clamped to ±3. Evidence is applied once per
+cell per scan, and hits win same-scan conflicts. Classification thresholds are ±0.2;
+uncertain or expired evidence is unknown. Invalid beams do not clear cells.
+
+Observations age using acquisition time, including robot telemetry between scans.
+The UI receives map snapshots with accepted corrected scans and fades stale frames;
+stale data never becomes evidence of free space. This is local odometry mapping,
+without scan matching, persistent SLAM, costmap inflation, or motion planning.
+
+Enable **Occupancy map** to see amber occupied cells, blue-gray observed free cells,
+and dark unknown space. Raw and deskewed overlays can be disabled independently.
+**Clear map** clears evidence without resetting odometry. **Lidar settings** exposes
+map size, resolution, and lifetime; applying settings resets all navigation state.
+
+Visual test after rebuilding: observe a wall, drive/rotate slowly, check alignment
+of occupied cells with green points, move an obstacle and observe ray clearing, then
+test map visibility and clearing. Unobserved old obstacles should become unknown,
+not free, after their lifetime. Some map drift is expected from odometry error.
+
 ## Input contract
 
 - Robot and individual lidar timestamps are acquisition times from one shared
@@ -113,3 +141,9 @@ rotation motion, gyro wraparound, missing history, interpolation gaps, mounting
 translation/yaw, invalid returns, and a synthetic moving full-revolution scan whose
 deskewed wall is straight. The user verified live deskewing visually after selecting
 microseconds. Wheel scales, mounting, and optional gyro still require calibration.
+
+`mapper_tests` additionally checks free/occupied evidence, duplicate beams and scans,
+ray clipping and traversal directions, overlapping rolling windows, map clearing,
+observation aging, and rejection of old evidence after expiry. Optional Qt integration
+and rendering checks are enabled with `-DDEMORMR_BUILD_TESTS=ON` on the main project
+and built as `live_lidar_tests`; run with Qt's offscreen platform for headless checks.

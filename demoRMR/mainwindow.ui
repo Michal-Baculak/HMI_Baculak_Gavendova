@@ -99,6 +99,17 @@
         <property name="text"><string>Lidar settings...</string></property>
        </widget>
       </item>
+      <item row="5" column="0">
+       <widget class="QCheckBox" name="checkBox_occupancy_map">
+        <property name="text"><string>Occupancy map</string></property>
+        <property name="checked"><bool>true</bool></property>
+       </widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="QPushButton" name="button_clear_map">
+        <property name="text"><string>Clear map</string></property>
+       </widget>
+      </item>
       <item row="1" column="2">
        <widget class="QPushButton" name="pushButton_5">
         <property name="sizePolicy">

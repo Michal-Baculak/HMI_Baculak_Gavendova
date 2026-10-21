@@ -4,6 +4,7 @@
 #include "navigation/odometry.hpp"
 #include "navigation/scan_deskewer.hpp"
 #include "navigation/timestamp_converter.hpp"
+#include "navigation/local_mapper.hpp"
 
 #include <QObject>
 #include <QString>
@@ -16,6 +17,7 @@ struct NavigationSettings {
     double lidar_angle_sign = -1.0;
     navigation::OdometryConfig odometry;
     navigation::DeskewConfig deskew;
+    navigation::MapperConfig mapping;
 };
 
 struct LidarFrame {
@@ -23,6 +25,7 @@ struct LidarFrame {
     std::vector<navigation::Point2D> raw_points;
     navigation::Pose2D reference_pose;
     double timestamp = 0.0;
+    navigation::OccupancyGrid map;
 };
 
 Q_DECLARE_METATYPE(TKobukiData)
@@ -40,12 +43,14 @@ public slots:
     void configure(const NavigationSettings& settings);
     void processRobot(const TKobukiData& data);
     void processLidar(const LaserMeasurement& data);
+    void clearMap();
 
 signals:
     void positionUpdated(double x, double y, double heading);
     void lidarReady(const LidarFrame& frame);
     void statusUpdated(const QString& text);
     void displayReset();
+    void mapCleared();
 
 private slots:
     void processPendingScans();
@@ -61,6 +66,7 @@ private:
     navigation::Odometry odometry_;
     navigation::PoseHistory poses_;
     navigation::ScanDeskewer deskewer_;
+    navigation::LocalMapper mapper_;
     std::deque<PendingScan> pending_;
     double last_published_time_ = -1e100;
     unsigned dropped_scans_ = 0;

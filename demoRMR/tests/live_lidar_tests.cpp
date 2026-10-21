@@ -105,6 +105,12 @@ void testLiveAdapter()
     worker.processRobot(data);
     check(frames == 1, "New robot data must release a pending scan");
     check(last.corrected.rays.size() == 1, "One corrected ray");
+    int map_x = 0;
+    int map_y = 0;
+    check(last.map.worldToCell(last.corrected.rays[0].endpoint.x,
+        last.corrected.rays[0].endpoint.y, map_x, map_y), "Mapped endpoint lies inside rolling window");
+    check(last.map.cells[map_y * last.map.width + map_x] == navigation::CellState::Occupied,
+          "Live deskewed ray must update occupancy map");
     check(std::abs(last.corrected.rays[0].endpoint.x - 2.0042646045) < 1e-8,
           "Packet units and per-beam interpolation");
 
@@ -134,6 +140,29 @@ void testLiveAdapter()
     worker.processLidar(scanAt(1900000));
     check(status.contains("older than pose history"), "Report scans that cannot be interpolated");
 }
+
+void testMapRendering()
+{
+    LidarView view;
+    view.resize(600, 450);
+    LidarFrame frame;
+    frame.map.width = 2;
+    frame.map.height = 2;
+    frame.map.resolution = 1;
+    frame.map.origin_x = 1;
+    frame.map.origin_y = 1;
+    frame.map.cells = {navigation::CellState::Occupied, navigation::CellState::Free,
+        navigation::CellState::Unknown, navigation::CellState::Unknown};
+    view.setFrame(frame);
+    // Occupied cell centered at odom (1.5, 1.5), with forward up and left to screen left.
+    const QPoint occupied_pixel(244, 169);
+    check(hasColor(render(view), QColor(230, 190, 110), occupied_pixel), "Map cell transform and color");
+    view.setMapVisible(false);
+    check(!hasColor(render(view), QColor(230, 190, 110), occupied_pixel), "Map visibility toggle");
+    view.setMapVisible(true);
+    view.clearMap();
+    check(!hasColor(render(view), QColor(230, 190, 110), occupied_pixel), "Map-only reset clears rendering");
+}
 }
 
 int main(int argc, char** argv)
@@ -143,6 +172,7 @@ int main(int argc, char** argv)
         testRawWithoutOdometry(app.arguments().value(1));
         testMicrosecondDefault();
         testLiveAdapter();
+        testMapRendering();
         std::cout << "Raw and deskewed rendering, pending scan, and timing diagnostics checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

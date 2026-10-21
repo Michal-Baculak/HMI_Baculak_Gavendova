@@ -74,7 +74,17 @@ Live callback adapters, bounded scan waiting, and raw/deskewed visualization are
 implemented in the Qt application. The shared acquisition clock was verified as
 microseconds; the default is `1e-6 seconds/tick` (30000 ticks = 30 ms). Other units
 remain selectable. The user reported successful live deskewing. Sensor mounting
-and wheel calibration remain explicit settings; mapper integration is still pending.
+and wheel calibration remain explicit settings. A rolling occupancy mapper is now
+implemented and connected to corrected scans on the navigation worker; live visual
+validation is pending. Costmap inflation and robot trajectory planning remain pending.
+
+Mapping defaults: 10 m square, 5 cm cells, five-second observation lifetime.
+Use clipped Bresenham rays and bounded log-odds evidence (-0.4 free, +0.85 hit,
+clamped to ±3; classification at ±0.2). Apply evidence once per cell per scan with
+hits taking precedence. Shift the odom-aligned window on cell boundaries while
+preserving overlap. Expired cells become unknown, and out-of-map returns do not
+mark map-edge obstacles. The Qt view exposes occupancy visibility, map clearing,
+and map size/resolution/lifetime settings.
 
 ## Collision and intent policy
 

@@ -44,6 +44,7 @@ public:
     void setSpeedVal(double forw,double rots);
     void setGestureControlEnabled(bool enabled);
     void configureNavigation(const NavigationSettings& settings);
+    void clearNavigationMap();
 #ifndef DISABLE_SKELETON
     void updateGestures(const skeleton& data);
 #endif
@@ -56,6 +57,8 @@ signals:
     void publishDeskewedLidar(const LidarFrame& frame);
     void publishNavigationStatus(const QString& text);
     void resetLidarDisplay();
+    void resetMapDisplay();
+    void navigationMapClearInput();
     void navigationRobotInput(const TKobukiData& data);
     void navigationLidarInput(const LaserMeasurement& data);
     void navigationSettingsInput(const NavigationSettings& settings);

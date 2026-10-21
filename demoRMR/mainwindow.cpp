@@ -34,12 +34,15 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(&_robot, &robot::publishDeskewedLidar, ui->widget, &LidarView::setFrame);
     connect(&_robot, &robot::publishLidar, ui->widget, &LidarView::setRawScan);
     connect(&_robot, &robot::resetLidarDisplay, ui->widget, &LidarView::clearScan);
+    connect(&_robot, &robot::resetMapDisplay, ui->widget, &LidarView::clearMap);
     connect(&_robot, &robot::publishNavigationStatus, this, [this](const QString& text) {
         ui->statusBar->showMessage(text);
         ui->label_navigation_status->setText(text);
     });
     connect(ui->checkBox_raw_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setRawVisible);
     connect(ui->checkBox_deskewed_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setDeskewedVisible);
+    connect(ui->checkBox_occupancy_map, &QCheckBox::toggled, ui->widget, &LidarView::setMapVisible);
+    connect(ui->button_clear_map, &QPushButton::clicked, &_robot, &robot::clearNavigationMap);
     connect(ui->button_lidar_settings, &QPushButton::clicked, this, &MainWindow::configureNavigation);
 #ifndef DISABLE_OPENCV
     connect(&_robot, &robot::publishCamera, this, &MainWindow::paintThisCamera);
@@ -286,6 +289,9 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* min_range = number("Minimum lidar range (m)", navigation_settings_.deskew.min_range, 0.01, 2, 2);
     QDoubleSpinBox* max_range = number("Maximum lidar range (m)", navigation_settings_.deskew.max_range, 0.1, 50, 2);
     QDoubleSpinBox* view_range = number("View half-range (m)", lidar_view_range_, 1, 30, 1);
+    QDoubleSpinBox* map_size = number("Rolling map size (m)", navigation_settings_.mapping.size_meters, 4, 20, 1);
+    QDoubleSpinBox* map_resolution = number("Map cell size (m)", navigation_settings_.mapping.resolution, 0.02, 0.2, 2);
+    QDoubleSpinBox* map_lifetime = number("Map observation lifetime (s)", navigation_settings_.mapping.observation_lifetime, 1, 60, 1);
     QCheckBox* gyro = new QCheckBox("Use gyro heading increments (0.01 degree units)", &dialog);
     gyro->setChecked(navigation_settings_.odometry.use_gyro_heading);
     form->addRow(gyro);
@@ -309,6 +315,9 @@ void MainWindow::configureNavigation()
     navigation_settings_.odometry.right_meters_per_tick = right_scale->value() / 1000;
     navigation_settings_.odometry.wheel_separation = separation->value();
     navigation_settings_.odometry.use_gyro_heading = gyro->isChecked();
+    navigation_settings_.mapping.size_meters = map_size->value();
+    navigation_settings_.mapping.resolution = map_resolution->value();
+    navigation_settings_.mapping.observation_lifetime = map_lifetime->value();
     lidar_view_range_ = view_range->value();
     ui->widget->setViewRange(lidar_view_range_);
     ui->widget->setNavigationSettings(navigation_settings_);

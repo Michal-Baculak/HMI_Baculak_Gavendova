@@ -16,10 +16,12 @@ robot::robot(QObject *parent) : QObject(parent)
     connect(this, &robot::navigationRobotInput, navigation, &NavigationWorker::processRobot, Qt::QueuedConnection);
     connect(this, &robot::navigationLidarInput, navigation, &NavigationWorker::processLidar, Qt::QueuedConnection);
     connect(this, &robot::navigationSettingsInput, navigation, &NavigationWorker::configure, Qt::QueuedConnection);
+    connect(this, &robot::navigationMapClearInput, navigation, &NavigationWorker::clearMap, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::positionUpdated, this, &robot::publishPosition, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::lidarReady, this, &robot::publishDeskewedLidar, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::statusUpdated, this, &robot::publishNavigationStatus, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::displayReset, this, &robot::resetLidarDisplay, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::mapCleared, this, &robot::resetMapDisplay, Qt::QueuedConnection);
     navigation_thread_.setObjectName("Navigation");
     navigation_thread_.start();
     #ifndef DISABLE_OPENCV
@@ -39,6 +41,11 @@ robot::~robot()
 void robot::configureNavigation(const NavigationSettings& settings)
 {
     emit navigationSettingsInput(settings);
+}
+
+void robot::clearNavigationMap()
+{
+    emit navigationMapClearInput();
 }
 
 void robot::initAndStartRobot(std::string ipaddress)
