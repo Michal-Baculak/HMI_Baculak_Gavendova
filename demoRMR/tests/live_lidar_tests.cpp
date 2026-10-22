@@ -217,9 +217,8 @@ void testPlanningWorkerAndPaths()
     request.snapshot.generation = 7;
     request.snapshot.costmap = std::make_shared<const navigation::Costmap>(navigation::CostmapBuilder().build(map));
     request.intent.linear = 0.5;
-    request.config.horizon = 1;
-    request.config.beam_width = 5;
-    request.config.time_budget_ms = 2000;
+    request.dwa.horizon = 1;
+    request.dwa.pose_lookahead = 1;
     request.control_epoch = 42;
     PlanningWorker worker;
     PlanningResult result;
@@ -227,6 +226,8 @@ void testPlanningWorkerAndPaths()
     QObject::connect(&worker, &PlanningWorker::planReady, [&](const PlanningResult& value) { result = value; ++results; });
     worker.makePlan(request);
     check(results == 1 && result.plan.status == navigation::PlanStatus::Valid, "Planner worker returns feasible path");
+    check(result.plan.reason == "DWA direct velocity assistance" && result.plan.trajectory.states.size() == 11,
+          "Preview worker uses DWA configuration, not beam search");
     check(result.control_epoch == 42 && result.map_generation == 7, "Planner preserves invalidation metadata");
     request.snapshot.costmap.reset();
     worker.makePlan(request);

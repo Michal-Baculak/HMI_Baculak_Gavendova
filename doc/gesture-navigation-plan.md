@@ -26,10 +26,10 @@ Encoders + gyro -> Odometry / pose history ---------+
 Lidar -> Timestamp conversion -> Deskewing -> Rolling occupancy map
                                                    |
                                                    v
-Gestures -> Velocity intent -> Reference path -> Local trajectory search
+Gestures -> Velocity intent -> Reference path -> Dynamic Window controller
                                                    ^          |
                                                    |          v
-                                   Distance field / costmap   Tracker
+                                   Distance field / costmap   Velocity setpoint
                                                               |
                                                               v
                                      Final command + braking collision check
@@ -44,9 +44,9 @@ Gestures -> Velocity intent -> Reference path -> Local trajectory search
   timestamped inputs; UI reads display snapshots and submits settings or intent.
 - All command sources pass through the same pipeline. UI painting never runs control.
 - Use meters, radians, seconds, and explicit `odom`, `base`, and `laser` frames.
-- Live planning uses a separate worker with one outstanding request and a maximum
-  request rate of 5 Hz; tracking/final checking run at measured telemetry rate
-  (about 33 Hz on the current setup). Mapping follows accepted lidar scans.
+- Live DWA and final checking run at measured telemetry rate (about 33 Hz).
+  There is no live path tracker or executable plan cache. A worker generates
+  display-only DWA previews at up to 5 Hz in manual mode. Mapping follows lidar scans.
 
 ## Algorithm baseline
 
@@ -57,10 +57,10 @@ Gestures -> Velocity intent -> Reference path -> Local trajectory search
 | Deskewing | Transform each beam at acquisition time into `odom` | Transform both ray origin and endpoint; reject missing pose coverage |
 | Mapping | Rolling log-odds grid with Bresenham ray clearing | Explicit, inspectable updates; start around 10 m square at 5 cm resolution |
 | Costmap | Fixed hard inflation plus exponential soft inflation from obstacle distances | Inflation does not change with vehicle speed |
-| Planner | Selected bounded beam search over differential-drive velocity sequences | Reject inadmissible transitions; preserve forward motion and user intent |
+| Local controller | DWA over reachable linear/angular velocity pairs | Reject inadmissible rollouts; preserve forward motion and user intent |
 | Speed selection | Search feasible speeds subject to acceleration and braking | Apply the cost threshold at each predicted speed, including deceleration |
-| Tracker | Timed velocity feedforward plus pose-error feedback | Implemented for live assistance; calibrate on hardware |
-| Final check | Simulate outgoing command and braking against newest map | Accounts for tracker corrections and command limiting |
+| Future-pose score | Compare requested and candidate poses at configurable common lookahead | Position and wrapped heading errors favor human motion |
+| Final check | Simulate outgoing command and braking against newest map | Accounts for latency, state age and command limiting |
 
 Distance fields use a dependency-free, separable exact Euclidean grid transform.
 Subtract one cell diagonal from center-to-center distance to obtain conservative
@@ -78,9 +78,10 @@ remain selectable. The user reported successful live deskewing. Sensor mounting
 and wheel calibration remain explicit settings. A rolling occupancy mapper is now
 implemented and connected to corrected scans on the navigation worker; the user
 verified its live behavior. Fixed costmap inflation is now implemented and connected
-to map updates and visually verified by the user. C++ trajectory planning, tracking,
-and final command checks are now integrated behind **Assisted control**; live assisted
-validation is pending. Default mode remains manual/gesture with planner preview.
+to map updates and visually verified by the user. C++ DWA now replaces trajectory
+planning/tracking behind **Assisted control**, using the accepted joystick-demo
+configuration. Live DWA validation is pending. Default mode remains manual/gesture
+with display-only DWA preview.
 
 Mapping defaults: 10 m square, 5 cm cells, five-second observation lifetime.
 Use clipped Bresenham rays and bounded log-odds evidence (-0.4 free, +0.85 hit,
@@ -98,11 +99,16 @@ normalized translation/yaw input through existing motion limits and requests zer
 on release or focus loss. The user verified joystick and costmap visualization.
 When assistance is enabled, costmap constraints filter planned and outgoing motion.
 
-Live planner defaults: five-second horizon, 50-state beam, 500 ms search budget,
-0.75 s plan validity, and 0.1 s command latency allowance. Use immutable snapshots
-and a separate planning thread so search does not block odometry/control. Reject
-old generations, stale odometry (>150 ms), stale lidar (>500 ms), and incompatible
-intent. Joystick/gesture freshness is 250 ms. Braking fallback can relax soft cost
+Live DWA defaults: two-second rollout and future-pose lookahead, 5 linear by 13
+angular samples plus clipped current/requested velocities. Weights are position 4,
+heading 0.35, speed 8, cost 0, turn-command 0.05 and smoothing 0.2. Maximum human
+speed/yaw are 1 m/s and 1 rad/s; maximum assisted yaw is 1.5 rad/s, scaled by UI limits.
+The reachable window uses callback dt; prediction uses 0.1 s steps with nominal
+acceleration 0.6 m/s², braking 0.8 m/s² and angular acceleration 2 rad/s².
+Collision rejection remains mandatory even at zero cost score weight. The final
+command check retains a 0.1 s latency allowance. Use immutable snapshots and reject
+old generations, stale odometry (>150 ms), and stale lidar (>500 ms), including
+computation time. Joystick/gesture freshness is 250 ms. Braking fallback can relax soft cost
 but not hard geometry; failure to verify braking requests zero with an explicit status.
 A GUI-loop host watchdog requests zero on missing telemetry; device watchdog and
 braking calibration remain hardware requirements. See the navigation README for
@@ -127,8 +133,8 @@ the visual test procedure and debug performance limits.
 - Integrate user velocities from the current robot pose over a short horizon,
   respecting acceleration limits. Regenerate the reference from current intent;
   do not accumulate drift toward a previous assisted trajectory.
-- Search short sequences of acceleration-limited motion primitives. Reject any
-  transition exceeding the speed-dependent cost threshold or motion limits.
+- Sample velocity pairs in the acceleration-limited dynamic window; roll each pair
+  forward and reject any transition exceeding the speed-dependent cost threshold.
 - Rank valid trajectories by reference deviation, speed deviation, clearance,
   and command changes. Bound search time, trajectory deviation, and plan switching.
 - Include requested motion, slower alternatives, and braking. Validate braking
@@ -141,7 +147,7 @@ the visual test procedure and debug performance limits.
   Define the stopping response for each fault; verify a robot-side command timeout
   handles worker or communication failure independently.
 
-## Accepted demo baseline
+## Earlier beam-search demo baseline (retained for comparison)
 
 Entry point: [Demo/index.html](../Demo/index.html). Both demos use the same planner
 in [Demo/shared/planner.js](../Demo/shared/planner.js) and renderer in
@@ -248,17 +254,15 @@ bool PoseHistory::poseAt(double time, Pose2D& pose) const;
 DeskewStatus ScanDeskewer::deskew(const RawScan&, const PoseHistory&, DeskewedScan&) const;
 bool LocalMapper::integrate(const DeskewedScan&, const Pose2D& center);
 Costmap CostmapBuilder::build(const OccupancyGrid&) const;
-PlanResult TrajectoryPlanner::plan(const RobotState&, const VelocityCommand& intent,
-    const MotionLimits&, const Costmap&, double preferred_turn) const;
-bool trackTrajectory(const RobotState&, const Trajectory&, const VelocityCommand& intent,
-    const MotionLimits&, double dt, VelocityCommand& target);
+DwaResult DwaController::compute(const RobotState&, const VelocityCommand& intent,
+    const MotionLimits&, const Costmap&, double control_dt) const;
 bool safeCommand(const RobotState&, const VelocityCommand&, const Costmap&,
     const MotionLimits&, const PlannerConfig&, double reaction_time, bool hard_only);
 ```
 
-Plans carry creation time, expiry, and map version. Results distinguish valid,
-blocked, and invalid input. Planner, tracker, and safety checker share motion limits
-and rollout geometry, including one shared speed-to-cost policy. Recheck the final
+Rollouts carry acquisition times and previews carry map/control generations.
+Results distinguish valid, blocked, and invalid input. DWA and the safety checker
+share motion limits and rollout geometry, including one speed-to-cost policy. Recheck the final
 command after acceleration limiting against both admissibility and physical collision.
 
 ## Implementation stages and acceptance checks
@@ -270,13 +274,14 @@ command after acceleration limiting against both admissibility and physical coll
    Check synthetic moving scans, ray clearing, wraparound, and missing pose history.
 3. **Costmap and stopping:** implement distances, footprint checks, freshness limits,
    and command timeout. Measure braking and validate blocked / unknown-space cases.
-4. **Planning:** port the accepted demo's reference integration and beam search to C++, with
-   speed-dependent threshold checks, braking checks, and plan expiry.
+4. **Reactive control:** port the accepted demo's DWA reference integration, dynamic
+   window sampling and common-lookahead pose score, with cost and braking checks.
    Verify the same soft-cost region is allowed at low speed and rejected at high
    speed, and that deceleration does not prematurely relax the threshold.
    Replay walls, corners, corridors, blocked paths, and rapidly changing gestures.
-5. **Tracking and integration:** port and calibrate timed feedback and final command checking. Validate
-   acceleration limits, gesture release, stale sensors, planner failure, and worker stalls.
+5. **Command integration:** apply DWA velocities directly, replacing beam planning
+   and timed tracking. Validate acceleration limits, gesture release, stale sensors,
+   no-candidate braking, and final command checking.
 6. **Tuning:** visualize raw / deskewed scans, occupancy, clearance, reference motion,
    selected trajectory, rejected candidates, and stop reasons before raising speed.
 
@@ -284,9 +289,9 @@ command after acceleration limiting against both admissibility and physical coll
 
 1. **Assistance continuity:** define side commitment, hysteresis, and when explicit
    human steering should override the chosen avoidance side.
-2. **Production planner limits:** profile release builds and tune horizon/beam/budget
-   and speed preservation versus wider-path costs. Debug wall search is about 320 ms.
-3. **Tracker calibration:** verify feedback gains, reversal and in-place rotation,
+2. **Production controller limits:** profile release builds and tune horizon/sample
+   counts and pose-error weights. Debug DWA wall tests currently peak around 15 ms.
+3. **Actuator calibration:** verify reversal and in-place rotation,
    actuator response, and conservative braking capability on the actual robot.
 4. **Footprint:** enclosing circle (proposed) versus polygon if corridor access demands it.
 5. **Map lifetime:** short local obstacle memory (proposed) versus persistent mapping.

@@ -1,0 +1,24 @@
+"use strict";
+const assert = require("node:assert/strict");
+const control = require("./control.js");
+const gains = {along: 0.8, headingGain: 1.5, lateral: 1.2};
+const initial = {x: 0, y: 0, heading: 0, v: 0, w: 0};
+// Interpolate through the angle wrap, using next-sample velocity as feedforward.
+const path = [{...initial, heading: 3.1}, {...initial, x: 1, heading: -3.1, v: 0.6, w: 0.2}];
+const sample = control.sample(path, 0.05);
+assert.equal(sample.x, 0.5);
+assert(Math.abs(sample.heading - Math.PI) < 1e-9);
+assert.equal(sample.v, 0.6);
+assert.equal(control.sample(path, 0.1), null);
+assert.equal(control.sample(path, -0.1), null);
+assert.equal(control.sample([], 0), null);
+const left = control.track(initial, {...initial, y: 0.2, v: 0.5}, {v: 0.6}, gains);
+assert(left.w > 0, "A target left of a forward-moving robot must steer left");
+const reverse = control.track(initial, {...initial, y: 0.2, v: -0.5}, {v: -0.6}, gains);
+assert(reverse.w < 0, "Reverse tracking must invert the lateral correction");
+const capped = control.track(initial, {...initial, x: 10, y: 10, v: 1}, {v: 0.3}, gains);
+assert.equal(capped.v, 0.3);
+assert.equal(capped.w, 1.5);
+const stopped = control.track(initial, {...initial, x: 10, v: 1}, {v: 0}, gains);
+assert.equal(stopped.v, 0);
+console.log("Tracker interpolation, steering signs, expiry and command limits passed.");

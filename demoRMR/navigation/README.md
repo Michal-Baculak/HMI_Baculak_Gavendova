@@ -77,21 +77,37 @@ Test forward, reverse, turns, diagonal input, release outside the circle, Escape
 and switching window focus. A 50 ms heartbeat maintains held joystick input; a
 250 ms missing-heartbeat timeout cancels the request without falling back to gestures.
 
-## Live trajectory planning and assisted control
+## Live DWA assisted control
 
 The default remains manual/gesture control with **Trajectory paths** preview.
-**Assisted control** explicitly enables planned motion and final cost/braking checks.
+**Assisted control** enables direct DWA velocity control and final cost/braking checks.
 Disabling assistance requests a stop and returns to manual input. Releasing input
 cancels continued progress; zero translation does not introduce translation or
 autonomous spinning. Reverse is considered only when the user requests it.
 
-`TrajectoryPlanner` ports the demo beam search to the live grid. It uses 0.1 s
-simulation steps, 0.5 s velocity primitives, a five-second default horizon, and 50
-distinct states per depth. Distinctness uses position/heading/speed bins as in the
-demo; adding yaw-rate bins consumed diversity and favored stopping in the wall test.
-Default search budget is 500 ms, checked between search nodes. Timeout returns no
-partial trajectory. A weak previous-turn bias encourages continuity; clear contrary
-human steering removes that bias. It is not a full obstacle-side commitment policy.
+`DwaController` replaces the beam planner and timed tracker in the live control
+path. Every robot callback samples reachable velocity pairs, validates their 2 s
+rollouts, and outputs the best linear/angular velocity directly. The green rollout
+is a prediction, never a trajectory the robot is subsequently asked to track.
+The older beam/tracker implementation remains only as reference code and tests.
+
+Defaults match the accepted joystick demo: horizon and pose lookahead 2 s,
+position/heading/speed/cost/turn/smoothing weights 4/0.35/8/0/0.05/0.2, grid 5 by 13
+plus clipped human/current velocities where missing, and maximum assisted yaw
+1.5 rad/s. Human input is capped at 1 m/s and 1 rad/s, then scaled by the existing
+sliders. Assisted yaw uses the 1.5 rad/s limit with the same angular slider scale.
+The dialog exposes DWA horizon, lookahead, weights, sample counts and yaw limit.
+
+```text
+score = 4 * position_error(T)^2 + 0.35 * heading_error(T)^2
+      + 8 * abs(v - requestedV) + 0 * meanCost
+      + 0.05 * abs(w - requestedW) + 0.2 * abs(w - measuredW)
+```
+
+Both poses at T use the same initial measured state and nominal acceleration model;
+fractional times use position/shortest-angle interpolation. Requested future poses
+may be inside obstacles, but unsafe candidate rollouts are rejected before scoring.
+Zero cost weight disables only a preference, never the speed-dependent cost limit.
 
 Apply `cost <= slowCost + (fastCost - slowCost) * clamp(abs(v) / 1 m/s, 0, 1)` at
 predicted actual speed, including each braking continuation. Defaults are 0.8 and
@@ -99,32 +115,36 @@ predicted actual speed, including each braking continuation. Defaults are 0.8 an
 the greater of pre/post-step speed to avoid premature relaxation during deceleration.
 The field and footprint inflation stay fixed.
 
-The separate `PlanningWorker` receives immutable costmap/state snapshots; only one
-request is outstanding, at a maximum request rate of 5 Hz. The sensor worker keeps
-processing during search. The robot callback tracks at the actual telemetry rate
-(approximately 33 Hz with the observed 30 ms packets), using measured callback dt.
-Default assisted acceleration/braking/angular acceleration are 0.6 m/s², 0.8 m/s²,
-and 2 rad/s², capped by the existing limit sliders. These require hardware calibration.
+The robot callback computes DWA from the newest immutable navigation snapshot,
+approximately 33 Hz with observed 30 ms packets. The actual callback dt (clamped
+5–100 ms) defines the reachable window; rollout integration stays at 0.1 s as in
+the browser. The separate `PlanningWorker` now computes DWA previews at up to 5 Hz
+only while assistance is off; preview results are never executable control input.
+Default acceleration/braking/angular acceleration remain 0.6 m/s², 0.8 m/s²,
+and 2 rad/s², capped by the existing sliders and requiring calibration.
 
-Timed feedforward plus pose-error correction produces a target. Limit it from
-measured velocity, then simulate the outgoing command for the configured latency
-allowance (default 0.1 s), state age, and control interval, followed by braking.
-Rejected tracking commands fall back to braking; braking may relax soft tolerance
+The selected velocity is limited from measured velocity, then the final outgoing
+command is checked over latency allowance (0.1 s), state age, computation time and
+control interval, followed by braking. Rejected commands fall back to braking; braking may relax soft tolerance
 while preserving hard geometry. If even that continuation cannot be verified,
 request zero velocity and report the failure explicitly.
 
-Plans expire after 0.75 s by default and must match reset/control generations and
-compatible current intent. Odometry must be newer than 150 ms; lidar host and
+No executable plans are cached or reused. Preview results must match reset/control
+generations. Odometry must be newer than 150 ms; lidar host and
 acquisition age must be within 500 ms. Capture host receive time before enqueuing,
 so a sensor-worker backlog cannot appear fresh. Settings/map resets invalidate
-snapshots and plans immediately. Missing/stale inputs request zero rather than
-reuse an expired plan. A host timer requests zero after 250 ms without robot callbacks;
+snapshots immediately. Missing/stale inputs request zero. Sensor age is rechecked
+after DWA computation. A host timer requests zero after 250 ms without robot callbacks;
 it depends on the GUI event loop. A robot-side command watchdog is still required
 for whole-process or connection failure.
 
-The debug standalone wall test took about 320 ms on this machine. Replanning in a
-debug build may therefore run slower than 5 Hz; inspect the displayed plan duration
-and adjust beam width/horizon or use a release build. This is not a real-time bound.
+Standalone debug closed-loop wall tests with the accepted settings measured maximum
+DWA times around 15 ms on this machine. This is not a real-time bound; inspect the
+displayed duration with actual sensor maps and use a release build for deployment.
+Demo-only settings (motor response 0.85, VFH range/histogram, timed tracker gains,
+replanning interval/delay and beam horizon) do not configure this live DWA controller.
+Real motor response is measured by odometry, not simulated. Grid clearance remains
+more conservative than the browser's continuous rectangle map.
 No claim of unconditional collision freedom is made for unmodeled sensing/actuation.
 
 Visual test after rebuilding:
@@ -138,9 +158,11 @@ Visual test after rebuilding:
 4. Compare narrow-gap behavior at different requested speeds. Higher speed must
    tolerate less soft cost while the inflation image stays unchanged.
 
-Algorithm tests cover open-space intent, wall deflection with forward motion,
-per-state/braking admissibility, timeout, rotation, release, tracking, and final
-command checks. Live assisted behavior still requires the user's visual test.
+`dwa_tests` checks browser-generated open-space reference commands, projected poses
+and scores, weight sensitivity, rotation/release/reverse, invalid and unknown inputs,
+and closed-loop wall avoidance at 100 ms and 30 ms intervals with slower motors.
+Fixtures regenerate with `node demoRMR/navigation/tests/generate_dwa_fixtures.js`;
+save its output to `dwa_demo_fixtures.hpp`. Live behavior requires a visual test.
 
 ## Input contract
 
@@ -199,8 +221,8 @@ The visible diagnostic label reports scan/odometry time ranges and robot interva
 Raw rendering does not depend on timestamp or pose coverage; stale data is marked.
 
 Algorithm instances are single-owner and have no internal locking. Robot/lidar
-integration is serialized in the navigation worker; planner search has its own
-worker. Robot command callbacks consume immutable snapshots under one control mutex.
+integration is serialized in the navigation worker. Robot command callbacks compute
+DWA from immutable snapshots under one control mutex; manual previews use a worker.
 
 ## Example flow (normalized inputs)
 

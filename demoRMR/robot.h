@@ -88,7 +88,6 @@ private:
     quint64 expected_navigation_generation_ = 0;
     NavigationSettings navigation_settings_;
     NavigationSnapshot navigation_snapshot_;
-    std::shared_ptr<const PlanningResult> current_plan_;
     navigation::VelocityCommand last_intent_;
     std::chrono::steady_clock::time_point last_robot_received_;
     std::chrono::steady_clock::time_point last_gesture_received_;
@@ -109,7 +108,7 @@ private:
     QThread navigation_thread_;
     QThread planning_thread_;
 
-    const double MAX_VEL = 0.70, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
+    const double MAX_VEL = 1.0, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
     const double MAX_A = 2.0, MAX_E = 5 * PI;
 
     ///-----------------------------

@@ -415,7 +415,7 @@
     </item>
     <item row="4" column="0" colspan="2">
      <widget class="QLabel" name="label_control_status">
-      <property name="text"><string>Manual control; trajectory preview only</string></property>
+      <property name="text"><string>Manual control; DWA preview only</string></property>
       <property name="wordWrap"><bool>true</bool></property>
      </widget>
     </item>

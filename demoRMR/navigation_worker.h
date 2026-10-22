@@ -7,6 +7,7 @@
 #include "navigation/local_mapper.hpp"
 #include "navigation/costmap.hpp"
 #include "navigation/trajectory_planner.hpp"
+#include "navigation/dwa_controller.hpp"
 
 #include <QObject>
 #include <QString>
@@ -15,6 +16,7 @@
 #include <memory>
 
 struct NavigationSettings {
+    NavigationSettings() { motion.max_forward = 1.0; motion.max_angular = 1.5; }
     // Shared acquisition clock uses microseconds, verified on the live setup.
     double seconds_per_tick = 0.000001;
     double lidar_angle_sign = -1.0;
@@ -23,6 +25,7 @@ struct NavigationSettings {
     navigation::MapperConfig mapping;
     navigation::CostmapConfig inflation;
     navigation::PlannerConfig planner;
+    navigation::DwaConfig dwa;
     navigation::MotionLimits motion;
 };
 

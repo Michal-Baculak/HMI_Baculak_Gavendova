@@ -40,8 +40,9 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(&_robot, &robot::resetMapDisplay, ui->widget, &LidarView::clearMap);
     connect(&_robot, &robot::publishPlan, ui->widget, &LidarView::setPlan);
     connect(&_robot, &robot::publishPlan, this, [this](const PlanningResult& result) {
-        ui->label_planning_status->setText(QString("Plan: %1 (%2 ms)")
-            .arg(QString::fromStdString(result.plan.reason)).arg(result.plan.milliseconds, 0, 'f', 1));
+        ui->label_planning_status->setText(QString("%1 (%2 ms), pose error %3 m / %4 deg")
+            .arg(QString::fromStdString(result.plan.reason)).arg(result.plan.milliseconds, 0, 'f', 1)
+            .arg(result.position_error, 0, 'f', 3).arg(result.heading_error * 180.0 / PI, 0, 'f', 1));
     });
     connect(&_robot, &robot::publishControlStatus, ui->label_control_status, &QLabel::setText);
     connect(&_robot, &robot::publishNavigationStatus, this, [this](const QString& text) {
@@ -258,9 +259,10 @@ void MainWindow::loadRegulatorLimits()
     _robot.setControlLimits(speedScale, accelScale, angularSpeedScale, angularAccelScale);
 
     ui->label_4->setText(QString("Max Speed: +%1 / -%2 m/s")
-                        .arg(0.70 * speedScale, 0, 'f', 2).arg(speedScale, 0, 'f', 2));
+                        .arg(speedScale, 0, 'f', 2).arg(speedScale, 0, 'f', 2));
     ui->label_5->setText(QString("Max Acceleration: %1 m/s²").arg(2.0 * accelScale, 0, 'f', 2));
-    ui->label_6->setText(QString("Max Angular Speed: %1 rad/s").arg(angularSpeedScale, 0, 'f', 2));
+    ui->label_6->setText(QString("Human yaw: %1; DWA: %2 rad/s").arg(angularSpeedScale, 0, 'f', 2)
+        .arg(navigation_settings_.dwa.max_angular * angularSpeedScale, 0, 'f', 2));
     ui->label_7->setText(QString("Max Angular Acceleration: %1 rad/s²")
                         .arg(5.0 * PI * angularAccelScale, 0, 'f', 2));
 }
@@ -329,10 +331,17 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* hard_margin = number("Hard inflation margin (m)", navigation_settings_.inflation.hard_margin, 0, 1, 2);
     QDoubleSpinBox* soft_inflation = number("Soft extent beyond hard inflation (m)", navigation_settings_.inflation.soft_inflation, 0, 3, 2);
     QDoubleSpinBox* cost_decay = number("Soft cost decay (1/m)", navigation_settings_.inflation.cost_decay, 0.1, 20, 1);
-    QDoubleSpinBox* horizon = number("Planning horizon (s)", navigation_settings_.planner.horizon, 0.5, 10, 1);
-    QDoubleSpinBox* beam_width = number("Planner beam width", navigation_settings_.planner.beam_width, 5, 200, 0);
-    QDoubleSpinBox* plan_budget = number("Planning time budget (ms)", navigation_settings_.planner.time_budget_ms, 10, 1000, 0);
-    QDoubleSpinBox* plan_age = number("Maximum plan age (s)", navigation_settings_.planner.max_plan_age, 0.2, 2, 2);
+    QDoubleSpinBox* horizon = number("DWA rollout horizon (s)", navigation_settings_.dwa.horizon, 0.5, 3, 1);
+    QDoubleSpinBox* lookahead = number("DWA future-pose lookahead (s)", navigation_settings_.dwa.pose_lookahead, 0.1, 3, 2);
+    QDoubleSpinBox* position_weight = number("DWA position error weight", navigation_settings_.dwa.position_weight, 0, 100, 2);
+    QDoubleSpinBox* heading_weight = number("DWA heading error weight", navigation_settings_.dwa.heading_weight, 0, 100, 2);
+    QDoubleSpinBox* speed_weight = number("DWA speed error weight", navigation_settings_.dwa.speed_weight, 0, 100, 2);
+    QDoubleSpinBox* cost_weight = number("DWA costmap weight", navigation_settings_.dwa.cost_weight, 0, 100, 2);
+    QDoubleSpinBox* turn_weight = number("DWA turn command weight", navigation_settings_.dwa.turn_weight, 0, 100, 2);
+    QDoubleSpinBox* smooth_weight = number("DWA turn smoothing weight", navigation_settings_.dwa.smooth_weight, 0, 100, 2);
+    QDoubleSpinBox* linear_samples = number("DWA linear samples", navigation_settings_.dwa.linear_samples, 3, 15, 0);
+    QDoubleSpinBox* angular_samples = number("DWA angular samples", navigation_settings_.dwa.angular_samples, 3, 31, 0);
+    QDoubleSpinBox* yaw_limit = number("DWA maximum yaw rate (rad/s)", navigation_settings_.dwa.max_angular, 0.1, 1.5, 2);
     QDoubleSpinBox* slow_cost = number("Maximum cost at zero speed", navigation_settings_.planner.slow_cost, 0.01, 0.99, 2);
     QDoubleSpinBox* fast_cost = number("Maximum cost at 1 m/s", navigation_settings_.planner.fast_cost, 0.01, 0.99, 2);
     QDoubleSpinBox* acceleration = number("Assisted acceleration (m/s2)", navigation_settings_.motion.acceleration, 0.1, 2, 2);
@@ -351,10 +360,10 @@ void MainWindow::configureNavigation()
         QMessageBox::warning(this, "Invalid range", "Minimum range must not exceed maximum range.");
         return;
     }
-    if (fast_cost->value() > slow_cost->value() || plan_budget->value() >= plan_age->value() * 1000) {
-        QMessageBox::warning(this, "Invalid planner settings",
+    if (fast_cost->value() > slow_cost->value() || lookahead->value() > horizon->value()) {
+        QMessageBox::warning(this, "Invalid DWA settings",
             "Fast-speed cost tolerance must not exceed slow-speed tolerance.\n"
-            "Planning time budget must be shorter than maximum plan age.");
+            "Pose lookahead must not exceed the rollout horizon.");
         return;
     }
     navigation_settings_.seconds_per_tick = units->currentData().toDouble();
@@ -375,10 +384,17 @@ void MainWindow::configureNavigation()
     navigation_settings_.inflation.hard_margin = hard_margin->value();
     navigation_settings_.inflation.soft_inflation = soft_inflation->value();
     navigation_settings_.inflation.cost_decay = cost_decay->value();
-    navigation_settings_.planner.horizon = horizon->value();
-    navigation_settings_.planner.beam_width = static_cast<int>(beam_width->value());
-    navigation_settings_.planner.time_budget_ms = plan_budget->value();
-    navigation_settings_.planner.max_plan_age = plan_age->value();
+    navigation_settings_.dwa.horizon = horizon->value();
+    navigation_settings_.dwa.pose_lookahead = lookahead->value();
+    navigation_settings_.dwa.position_weight = position_weight->value();
+    navigation_settings_.dwa.heading_weight = heading_weight->value();
+    navigation_settings_.dwa.speed_weight = speed_weight->value();
+    navigation_settings_.dwa.cost_weight = cost_weight->value();
+    navigation_settings_.dwa.turn_weight = turn_weight->value();
+    navigation_settings_.dwa.smooth_weight = smooth_weight->value();
+    navigation_settings_.dwa.linear_samples = static_cast<int>(linear_samples->value());
+    navigation_settings_.dwa.angular_samples = static_cast<int>(angular_samples->value());
+    navigation_settings_.dwa.max_angular = yaw_limit->value();
     navigation_settings_.planner.slow_cost = slow_cost->value();
     navigation_settings_.planner.fast_cost = fast_cost->value();
     navigation_settings_.planner.command_latency = latency->value();
@@ -389,4 +405,5 @@ void MainWindow::configureNavigation()
     ui->widget->setViewRange(lidar_view_range_);
     ui->widget->setNavigationSettings(navigation_settings_);
     _robot.configureNavigation(navigation_settings_);
+    loadRegulatorLimits();
 }

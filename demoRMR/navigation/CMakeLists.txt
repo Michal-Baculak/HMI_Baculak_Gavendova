@@ -15,6 +15,7 @@ add_library(navigation_layers STATIC
     local_mapper.hpp local_mapper.cpp
     costmap.hpp costmap.cpp
     trajectory_planner.hpp trajectory_planner.cpp
+    dwa_controller.hpp dwa_controller.cpp
 )
 target_include_directories(navigation_layers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(navigation_layers PUBLIC cxx_std_11)
@@ -39,4 +40,8 @@ if(NAVIGATION_BUILD_TESTS)
     target_link_libraries(planner_tests PRIVATE navigation_layers)
     set_target_properties(planner_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME trajectory_planner COMMAND planner_tests)
+    add_executable(dwa_tests tests/dwa_tests.cpp)
+    target_link_libraries(dwa_tests PRIVATE navigation_layers)
+    set_target_properties(dwa_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME dwa_controller COMMAND dwa_tests)
 endif()

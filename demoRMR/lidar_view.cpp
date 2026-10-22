@@ -214,7 +214,7 @@ void LidarView::paintEvent(QPaintEvent*)
         painter.drawText(12, 22, "Blue: raw | Green: deskewed | Grid: 1 m | Forward: up");
         painter.drawText(12, 40, "Map: amber occupied | blue-gray free | dark unknown");
         if (show_costmap_) painter.drawText(12, 58, "Inflation: red forbidden | amber soft cost (speed-independent)");
-        if (show_paths_) painter.drawText(12, 76, "Paths: dashed cyan requested | solid mint replanned");
+        if (show_paths_) painter.drawText(12, 76, "DWA: dashed cyan requested | solid mint predicted rollout");
         const QString raw_state = !has_raw_ ? "Raw: waiting for lidar packets" :
             QString("Raw: %1 points, age %2 ms").arg(static_cast<int>(raw_base_points_.size())).arg(raw_age_.elapsed());
         const QString deskew_state = !has_frame_ ? "Deskew: waiting for pose coverage" :
