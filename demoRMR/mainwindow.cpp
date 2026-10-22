@@ -8,6 +8,9 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QMessageBox>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QVBoxLayout>
 #include <math.h>
 ///TOTO JE DEMO PROGRAM...AK SI HO NASIEL NA PC V LABAKU NEPREPISUJ NIC,ALE SKOPIRUJ SI MA NIEKAM DO INEHO FOLDERA
 /// AK HO MAS Z GITU A ROBIS NA LABAKOVOM PC, TAK SI HO VLOZ DO FOLDERA KTORY JE JASNE ODLISITELNY OD TVOJICH KOLEGOV
@@ -42,6 +45,7 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(ui->checkBox_raw_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setRawVisible);
     connect(ui->checkBox_deskewed_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setDeskewedVisible);
     connect(ui->checkBox_occupancy_map, &QCheckBox::toggled, ui->widget, &LidarView::setMapVisible);
+    connect(ui->checkBox_costmap, &QCheckBox::toggled, ui->widget, &LidarView::setCostmapVisible);
     connect(ui->button_clear_map, &QPushButton::clicked, &_robot, &robot::clearNavigationMap);
     connect(ui->button_lidar_settings, &QPushButton::clicked, this, &MainWindow::configureNavigation);
 #ifndef DISABLE_OPENCV
@@ -52,6 +56,17 @@ MainWindow::MainWindow(QWidget *parent) :
 #endif
     connect(ui->checkBox_gesture_control, &QCheckBox::toggled,
             &_robot, &robot::setGestureControlEnabled);
+    connect(ui->velocity_joystick, &VelocityJoystick::velocityChanged, this,
+        [this](double forward, double turn) {
+            ui->checkBox_gesture_control->setChecked(false);
+            _robot.setJoystickInput(forward, turn);
+        });
+    connect(ui->checkBox_gesture_control, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (enabled) {
+            const QSignalBlocker blocker(ui->velocity_joystick);
+            ui->velocity_joystick->reset();
+        }
+    });
     QSlider *sliders[] = {
         ui->horizontalSlider_speed, ui->horizontalSlider_accel,
         ui->horizontalSlider_ang_vel, ui->horizontalSlider_ang_acc,
@@ -251,10 +266,17 @@ void MainWindow::loadGestureSettings()
 void MainWindow::configureNavigation()
 {
     QDialog dialog(this);
-    dialog.setWindowTitle("Odometry and lidar settings");
-    QFormLayout* form = new QFormLayout(&dialog);
+    dialog.setWindowTitle("Navigation settings");
+    dialog.resize(560, 640);
+    QVBoxLayout* layout = new QVBoxLayout(&dialog);
+    QScrollArea* scroll = new QScrollArea(&dialog);
+    scroll->setWidgetResizable(true);
+    QWidget* content = new QWidget(scroll);
+    QFormLayout* form = new QFormLayout(content);
+    scroll->setWidget(content);
+    layout->addWidget(scroll);
     QLabel* note = new QLabel("Robot and lidar must use the same acquisition clock.\n"
-                             "Applying settings resets odometry and pending scans.", &dialog);
+                             "Applying settings resets odometry, pending scans, and map.", &dialog);
     form->addRow(note);
     QComboBox* units = new QComboBox(&dialog);
     units->addItem("Microseconds (verified default)", 0.000001);
@@ -292,13 +314,17 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* map_size = number("Rolling map size (m)", navigation_settings_.mapping.size_meters, 4, 20, 1);
     QDoubleSpinBox* map_resolution = number("Map cell size (m)", navigation_settings_.mapping.resolution, 0.02, 0.2, 2);
     QDoubleSpinBox* map_lifetime = number("Map observation lifetime (s)", navigation_settings_.mapping.observation_lifetime, 1, 60, 1);
+    QDoubleSpinBox* robot_radius = number("Robot footprint radius (m)", navigation_settings_.inflation.robot_radius, 0.05, 1, 2);
+    QDoubleSpinBox* hard_margin = number("Hard inflation margin (m)", navigation_settings_.inflation.hard_margin, 0, 1, 2);
+    QDoubleSpinBox* soft_inflation = number("Soft extent beyond hard inflation (m)", navigation_settings_.inflation.soft_inflation, 0, 3, 2);
+    QDoubleSpinBox* cost_decay = number("Soft cost decay (1/m)", navigation_settings_.inflation.cost_decay, 0.1, 20, 1);
     QCheckBox* gyro = new QCheckBox("Use gyro heading increments (0.01 degree units)", &dialog);
     gyro->setChecked(navigation_settings_.odometry.use_gyro_heading);
     form->addRow(gyro);
     QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
+    layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
     if (min_range->value() > max_range->value()) {
         QMessageBox::warning(this, "Invalid range", "Minimum range must not exceed maximum range.");
@@ -318,6 +344,10 @@ void MainWindow::configureNavigation()
     navigation_settings_.mapping.size_meters = map_size->value();
     navigation_settings_.mapping.resolution = map_resolution->value();
     navigation_settings_.mapping.observation_lifetime = map_lifetime->value();
+    navigation_settings_.inflation.robot_radius = robot_radius->value();
+    navigation_settings_.inflation.hard_margin = hard_margin->value();
+    navigation_settings_.inflation.soft_inflation = soft_inflation->value();
+    navigation_settings_.inflation.cost_decay = cost_decay->value();
     lidar_view_range_ = view_range->value();
     ui->widget->setViewRange(lidar_view_range_);
     ui->widget->setNavigationSettings(navigation_settings_);

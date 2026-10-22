@@ -13,6 +13,7 @@ add_library(navigation_layers STATIC
     pose_history.hpp pose_history.cpp
     scan_deskewer.hpp scan_deskewer.cpp
     local_mapper.hpp local_mapper.cpp
+    costmap.hpp costmap.cpp
 )
 target_include_directories(navigation_layers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(navigation_layers PUBLIC cxx_std_11)
@@ -29,4 +30,8 @@ if(NAVIGATION_BUILD_TESTS)
     target_link_libraries(mapper_tests PRIVATE navigation_layers)
     set_target_properties(mapper_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME rolling_mapper COMMAND mapper_tests)
+    add_executable(costmap_tests tests/costmap_tests.cpp)
+    target_link_libraries(costmap_tests PRIVATE navigation_layers)
+    set_target_properties(costmap_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME costmap_inflation COMMAND costmap_tests)
 endif()

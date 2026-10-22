@@ -14,7 +14,8 @@ const std::chrono::milliseconds max_scan_wait(250);
 
 NavigationWorker::NavigationWorker(QObject* parent)
     : QObject(parent), clock_(settings_.seconds_per_tick),
-      odometry_(settings_.odometry), deskewer_(settings_.deskew), mapper_(settings_.mapping)
+      odometry_(settings_.odometry), deskewer_(settings_.deskew), mapper_(settings_.mapping),
+      costmap_builder_(settings_.inflation)
 {
 }
 
@@ -34,6 +35,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         navigation::Odometry odometry(settings.odometry);
         navigation::ScanDeskewer deskewer(settings.deskew);
         navigation::LocalMapper mapper(settings.mapping);
+        navigation::CostmapBuilder costmap_builder(settings.inflation);
         if (settings.lidar_angle_sign != 1.0 && settings.lidar_angle_sign != -1.0) {
             emit statusUpdated("Invalid lidar angle direction");
             return;
@@ -43,6 +45,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         odometry_ = odometry;
         deskewer_ = deskewer;
         mapper_ = std::move(mapper);
+        costmap_builder_ = costmap_builder;
     } catch (const std::exception& error) {
         emit statusUpdated(QString("Invalid navigation settings: %1").arg(error.what()));
         return;
@@ -169,8 +172,9 @@ void NavigationWorker::processPendingScans()
             last_published_time_ = frame.timestamp;
             mapper_.integrate(frame.corrected, odometry_.state().pose);
             frame.map = mapper_.snapshot();
+            frame.costmap = costmap_builder_.build(frame.map);
             emit lidarReady(frame);
-            emit statusUpdated(QString("Deskew + map active: %1 rays, t=%2 s, dropped %3")
+            emit statusUpdated(QString("Deskew + map + costmap active: %1 rays, t=%2 s, dropped %3")
                 .arg(static_cast<int>(frame.corrected.rays.size())).arg(frame.timestamp, 0, 'f', 3)
                 .arg(dropped_scans_));
         }

@@ -30,6 +30,20 @@ void LidarView::setFrame(const LidarFrame& frame)
             }
         }
     } else map_image_ = QImage();
+    costmap_image_ = QImage();
+    if (frame.costmap.width == map.width && frame.costmap.height == map.height &&
+        map.width > 0 && map.height > 0 && frame.costmap.costs.size() == map.cells.size()) {
+        costmap_image_ = QImage(map.width, map.height, QImage::Format_ARGB32);
+        for (int y = 0; y < map.height; ++y) {
+            QRgb* row = reinterpret_cast<QRgb*>(costmap_image_.scanLine(y));
+            for (int x = 0; x < map.width; ++x) {
+                const float cost = frame.costmap.costs[y * map.width + x];
+                if (cost >= 1.0f) row[x] = qRgba(220, 55, 65, 170);
+                else if (cost > 0.0f) row[x] = qRgba(245, 165, 45, 30 + static_cast<int>(cost * 150));
+                else row[x] = qRgba(0, 0, 0, 0);
+            }
+        }
+    }
     has_frame_ = true;
     frame_age_.restart();
     update();
@@ -42,6 +56,7 @@ void LidarView::clearScan()
     has_raw_ = false;
     raw_base_points_.clear();
     map_image_ = QImage();
+    costmap_image_ = QImage();
     robot_pose_ = navigation::Pose2D();
     update();
 }
@@ -49,11 +64,14 @@ void LidarView::clearScan()
 void LidarView::clearMap()
 {
     map_image_ = QImage();
+    costmap_image_ = QImage();
     frame_.map = navigation::OccupancyGrid();
+    frame_.costmap = navigation::Costmap();
     update();
 }
 
 void LidarView::setMapVisible(bool visible) { show_map_ = visible; update(); }
+void LidarView::setCostmapVisible(bool visible) { show_costmap_ = visible; update(); }
 
 void LidarView::setRawScan(const LaserMeasurement& scan)
 {
@@ -120,7 +138,7 @@ void LidarView::paintEvent(QPaintEvent*)
             const double left = -sine * dx + cosine * dy;
             return QPointF(center.x() - left * scale, center.y() - forward * scale);
         };
-        if (show_map_ && !map_image_.isNull()) {
+        if ((show_map_ && !map_image_.isNull()) || (show_costmap_ && !costmap_image_.isNull())) {
             painter.save();
             if (frame_age_.elapsed() > 500) painter.setOpacity(0.3);
             const QTransform world_to_screen(sine * scale, -cosine * scale,
@@ -129,8 +147,10 @@ void LidarView::paintEvent(QPaintEvent*)
                 center.y() + cosine * scale * robot_pose_.x + sine * scale * robot_pose_.y);
             painter.setWorldTransform(world_to_screen);
             const navigation::OccupancyGrid& map = frame_.map;
-            painter.drawImage(QRectF(map.origin_x, map.origin_y,
-                map.width * map.resolution, map.height * map.resolution), map_image_);
+            const QRectF area(map.origin_x, map.origin_y,
+                map.width * map.resolution, map.height * map.resolution);
+            if (show_map_ && !map_image_.isNull()) painter.drawImage(area, map_image_);
+            if (show_costmap_ && !costmap_image_.isNull()) painter.drawImage(area, costmap_image_);
             painter.restore();
         }
         painter.setPen(QColor(42, 58, 70));
@@ -159,11 +179,12 @@ void LidarView::paintEvent(QPaintEvent*)
         painter.setOpacity(1.0);
         painter.setPen(QPen(QColor(235, 120, 100), 2));
         painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(center, 0.22 * scale, 0.22 * scale);
+        painter.drawEllipse(center, settings_.inflation.robot_radius * scale, settings_.inflation.robot_radius * scale);
         painter.drawLine(center, QPointF(center.x(), center.y() - 0.4 * scale));
         painter.setPen(QColor(195, 210, 220));
         painter.drawText(12, 22, "Blue: raw | Green: deskewed | Grid: 1 m | Forward: up");
         painter.drawText(12, 40, "Map: amber occupied | blue-gray free | dark unknown");
+        if (show_costmap_) painter.drawText(12, 58, "Inflation: red forbidden | amber soft cost (speed-independent)");
         const QString raw_state = !has_raw_ ? "Raw: waiting for lidar packets" :
             QString("Raw: %1 points, age %2 ms").arg(static_cast<int>(raw_base_points_.size())).arg(raw_age_.elapsed());
         const QString deskew_state = !has_frame_ ? "Deskew: waiting for pose coverage" :

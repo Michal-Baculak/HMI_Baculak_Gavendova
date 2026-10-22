@@ -43,6 +43,7 @@ public:
     //tato funkcia len nastavuje hodnoty.. posielaju sa v callbacku(dobre, kvoli asynchronnosti a zabezpeceniu,ze sa poslu len raz pri viacero prepisoch vramci callu)
     void setSpeedVal(double forw,double rots);
     void setGestureControlEnabled(bool enabled);
+    void setJoystickInput(double forward, double turn);
     void configureNavigation(const NavigationSettings& settings);
     void clearNavigationMap();
 #ifndef DISABLE_SKELETON

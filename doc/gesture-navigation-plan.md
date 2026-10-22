@@ -61,9 +61,9 @@ Gestures -> Velocity intent -> Reference path -> Local trajectory search
 | Tracker | Demo baseline: timed velocity feedforward plus pose-error feedback | Along-track, lateral, and heading corrections; validate on hardware before adoption |
 | Final check | Simulate outgoing command and braking against newest map | Accounts for tracker corrections and command limiting |
 
-Distance-field implementation remains open: choose an exact grid Euclidean transform
-or a conservative approximation with a documented error bound. Do not add a library
-solely for this operation without comparing a direct implementation.
+Distance fields use a dependency-free, separable exact Euclidean grid transform.
+Subtract one cell diagonal from center-to-center distance to obtain conservative
+clearance covering both cell area and queries anywhere within a lookup cell.
 
 Odometry, shared timestamp conversion, pose history, and per-beam deskewing are
 implemented as independent C++11 layers in
@@ -75,8 +75,9 @@ implemented in the Qt application. The shared acquisition clock was verified as
 microseconds; the default is `1e-6 seconds/tick` (30000 ticks = 30 ms). Other units
 remain selectable. The user reported successful live deskewing. Sensor mounting
 and wheel calibration remain explicit settings. A rolling occupancy mapper is now
-implemented and connected to corrected scans on the navigation worker; live visual
-validation is pending. Costmap inflation and robot trajectory planning remain pending.
+implemented and connected to corrected scans on the navigation worker; the user
+verified its live behavior. Fixed costmap inflation is now implemented and connected
+to map updates; visual validation is pending. Robot trajectory planning remains pending.
 
 Mapping defaults: 10 m square, 5 cm cells, five-second observation lifetime.
 Use clipped Bresenham rays and bounded log-odds evidence (-0.4 free, +0.85 hit,
@@ -85,6 +86,14 @@ hits taking precedence. Shift the odom-aligned window on cell boundaries while
 preserving overlap. Expired cells become unknown, and out-of-map returns do not
 mark map-edge obstacles. The Qt view exposes occupancy visibility, map clearing,
 and map size/resolution/lifetime settings.
+
+Costmap defaults are radius 0.22 m, hard margin 0.08 m, soft extent 1 m beyond the
+hard radius, and decay 3 per meter. Unknown space and map edges receive footprint
+protection; soft costs come from occupied cells. Geometry is independent of speed.
+The Qt view exposes inflation visibility and settings. A manual UI joystick provides
+normalized translation/yaw input through existing motion limits and requests zero
+on release or focus loss. Joystick and costmap visualization await user testing;
+costmap constraints do not yet filter robot commands.
 
 ## Collision and intent policy
 

@@ -14,6 +14,7 @@ public:
     void clearScan();
     void clearMap();
     void setMapVisible(bool visible);
+    void setCostmapVisible(bool visible);
     void setRobotPose(double x, double y, double heading);
     void setRawVisible(bool visible);
     void setDeskewedVisible(bool visible);
@@ -40,6 +41,8 @@ private:
     double view_range_ = 6.0;
     QImage camera_;
     QImage map_image_;
+    QImage costmap_image_;
     bool show_map_ = true;
+    bool show_costmap_ = true;
     std::vector<QPointF> skeleton_points_;
 };

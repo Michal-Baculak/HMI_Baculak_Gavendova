@@ -21,7 +21,8 @@ uncertain or expired evidence is unknown. Invalid beams do not clear cells.
 Observations age using acquisition time, including robot telemetry between scans.
 The UI receives map snapshots with accepted corrected scans and fades stale frames;
 stale data never becomes evidence of free space. This is local odometry mapping,
-without scan matching, persistent SLAM, costmap inflation, or motion planning.
+without scan matching or persistent SLAM. The costmap below derives traversability
+from this occupancy grid; motion planning is not connected to robot output yet.
 
 Enable **Occupancy map** to see amber occupied cells, blue-gray observed free cells,
 and dark unknown space. Raw and deskewed overlays can be disabled independently.
@@ -32,6 +33,48 @@ Visual test after rebuilding: observe a wall, drive/rotate slowly, check alignme
 of occupied cells with green points, move an obstacle and observe ray clearing, then
 test map visibility and clearing. Unobserved old obstacles should become unknown,
 not free, after their lifetime. Some map drift is expected from odometry error.
+
+## Fixed inflation costmap
+
+`CostmapBuilder` runs after each accepted map update. It uses a separable exact
+Euclidean squared-distance transform in O(width × height), implemented without a
+new dependency. The 1D transform maintains a lower envelope of distance parabolas;
+this avoids a full obstacle search for each cell at larger map resolutions.
+
+Defaults match the demo: robot radius 0.22 m, hard margin 0.08 m, soft extent 1 m
+beyond the hard radius, and exponential decay 3 per meter. Hard cells have cost 1;
+soft costs decrease from just below 1 toward 0 and are truncated at the soft extent.
+Unknown cells retain a separate -1 marker; `costAt()` treats unknown/outside as 1.
+`isTraversable(x, y, max_cost)` never permits hard cells even at a threshold of 1.
+
+The distance transform is exact for cell centers. Derived clearance subtracts one
+cell diagonal to conservatively cover both obstacle cell area and any query point
+within its lookup cell. Hard inflation also covers unknown space and map boundaries,
+so robot footprints cannot overlap either. Soft inflation is derived from occupied
+cells only. Sparse observed regions may therefore be hard-forbidden until enough
+free space is seen. The footprint radius is applied once.
+
+Enable **Costmap inflation** for red hard regions and amber soft cost. Radius,
+margin, soft extent, and decay are editable in the scrollable **Lidar settings**
+dialog. This costmap has no velocity input; the future planner applies the
+speed-dependent maximum admissible cost during trajectory simulation.
+
+Visual test: disable point overlays, observe hard/soft buffers around walls, then
+vary margin and soft extent independently. Hard buffers should also protect unknown
+boundaries. Changing commanded speed must not resize the costmap.
+
+## UI manual joystick
+
+Drag the **Manual velocity** joystick: up/down requests forward/backward velocity,
+left/right requests angular velocity, and diagonal deflection combines them. Input
+is limited to a unit circle with a 6% deadband. It selects manual mode, shares the
+existing speed/acceleration limits, and requests zero on release, Escape, lost
+focus, hidden widget, window deactivation, or lost mouse grab. The controller applies
+its normal deceleration; this is not an instantaneous emergency stop. Re-enable
+**Gesture control** to hand control back to gestures.
+
+Test forward, reverse, turns, diagonal input, release outside the circle, Escape,
+and switching window focus. Collision-aware command filtering remains unimplemented.
 
 ## Input contract
 
@@ -147,3 +190,6 @@ ray clipping and traversal directions, overlapping rolling windows, map clearing
 observation aging, and rejection of old evidence after expiry. Optional Qt integration
 and rendering checks are enabled with `-DDEMORMR_BUILD_TESTS=ON` on the main project
 and built as `live_lidar_tests`; run with Qt's offscreen platform for headless checks.
+`costmap_tests` compares distance fields against exhaustive nearest-cell distances
+and checks inflation, unknown/boundary handling, and multiple tolerance queries on
+one fixed map. Optional Qt tests also cover joystick events.

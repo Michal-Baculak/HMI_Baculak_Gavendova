@@ -1,5 +1,6 @@
 #include "robot.h"
 #include "controller.hpp"
+#include <algorithm>
 
 robot::robot(QObject *parent) : QObject(parent)
 {
@@ -82,6 +83,15 @@ void robot::setGestureControlEnabled(bool enabled)
     gesture_control_enabled_ = enabled;
     forwardspeed = 0.0;
     rotationspeed = 0.0;
+}
+
+void robot::setJoystickInput(double forward, double turn)
+{
+    forward = std::max(-1.0, std::min(1.0, forward));
+    turn = std::max(-1.0, std::min(1.0, turn));
+    const double linear_limit = forward >= 0 ? MAX_VEL : -MIN_VEL;
+    setSpeedVal(forward * linear_limit * speed_scale_.load() * M_TO_MM,
+                turn * MAX_ANG_VEL * angular_speed_scale_.load());
 }
 
 #ifndef DISABLE_SKELETON

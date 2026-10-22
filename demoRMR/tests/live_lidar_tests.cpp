@@ -1,9 +1,12 @@
 #include "lidar_view.h"
 #include "navigation_worker.h"
+#include "velocity_joystick.h"
 
 #include <QApplication>
 #include <QImage>
 #include <QThread>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -163,6 +166,41 @@ void testMapRendering()
     view.clearMap();
     check(!hasColor(render(view), QColor(230, 190, 110), occupied_pixel), "Map-only reset clears rendering");
 }
+
+void testJoystick()
+{
+    VelocityJoystick joystick;
+    joystick.resize(200, 200);
+    double forward = 0;
+    double turn = 0;
+    QObject::connect(&joystick, &VelocityJoystick::velocityChanged,
+        [&](double v, double w) { forward = v; turn = w; });
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(100, 24), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&joystick, &press);
+    check(std::abs(forward - 1) < 1e-9 && std::abs(turn) < 1e-9, "Joystick forward input");
+    QMouseEvent move(QEvent::MouseMove, QPointF(176, 100), Qt::NoButton,
+                     Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&joystick, &move);
+    check(std::abs(forward) < 1e-9 && std::abs(turn + 1) < 1e-9, "Joystick right turn sign");
+    QMouseEvent outside(QEvent::MouseMove, QPointF(-200, -200), Qt::NoButton,
+                        Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&joystick, &outside);
+    check(forward > 0 && turn > 0 && std::hypot(forward, turn) <= 1.000000001,
+          "Joystick deflection is bounded outside the circle");
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(-200, -200), Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&joystick, &release);
+    check(forward == 0 && turn == 0, "Releasing joystick requests stop");
+    QApplication::sendEvent(&joystick, &press);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&joystick, &escape);
+    check(forward == 0 && turn == 0, "Escape requests stop");
+    QApplication::sendEvent(&joystick, &press);
+    QEvent deactivate(QEvent::WindowDeactivate);
+    QApplication::sendEvent(&joystick, &deactivate);
+    check(forward == 0 && turn == 0, "Window deactivation requests stop");
+}
 }
 
 int main(int argc, char** argv)
@@ -173,6 +211,7 @@ int main(int argc, char** argv)
         testMicrosecondDefault();
         testLiveAdapter();
         testMapRendering();
+        testJoystick();
         std::cout << "Raw and deskewed rendering, pending scan, and timing diagnostics checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
