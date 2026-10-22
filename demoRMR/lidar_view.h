@@ -1,0 +1,41 @@
+#pragma once
+
+#include "navigation_worker.h"
+#include <QElapsedTimer>
+#include <QImage>
+#include <QWidget>
+
+class LidarView : public QWidget {
+public:
+    explicit LidarView(QWidget* parent = nullptr);
+    void setFrame(const LidarFrame& frame);
+    void setRawScan(const LaserMeasurement& scan);
+    void setNavigationSettings(const NavigationSettings& settings);
+    void clearScan();
+    void setRobotPose(double x, double y, double heading);
+    void setRawVisible(bool visible);
+    void setDeskewedVisible(bool visible);
+    void setViewRange(double meters);
+    void setCamera(const QImage& image);
+    void setCameraVisible(bool visible);
+    void setSkeletonPoints(const std::vector<QPointF>& points);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    LidarFrame frame_;
+    navigation::Pose2D robot_pose_;
+    QElapsedTimer frame_age_;
+    QElapsedTimer raw_age_;
+    NavigationSettings settings_;
+    std::vector<navigation::Point2D> raw_base_points_;
+    bool has_raw_ = false;
+    bool has_frame_ = false;
+    bool show_raw_ = true;
+    bool show_deskewed_ = true;
+    bool show_camera_ = false;
+    double view_range_ = 6.0;
+    QImage camera_;
+    std::vector<QPointF> skeleton_points_;
+};

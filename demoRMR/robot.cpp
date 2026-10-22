@@ -1,9 +1,27 @@
 #include "robot.h"
+#include "controller.hpp"
 
 robot::robot(QObject *parent) : QObject(parent)
 {
     startLoging=false;
+    controller.init(MIN_VEL, MAX_VEL, MIN_ANG_VEL, MAX_ANG_VEL, MAX_A, MAX_E);
     qRegisterMetaType<LaserMeasurement>("LaserMeasurement");
+    qRegisterMetaType<TKobukiData>("TKobukiData");
+    qRegisterMetaType<NavigationSettings>("NavigationSettings");
+    qRegisterMetaType<LidarFrame>("LidarFrame");
+    NavigationWorker* navigation = new NavigationWorker;
+    navigation->moveToThread(&navigation_thread_);
+    connect(&navigation_thread_, &QThread::started, navigation, &NavigationWorker::start);
+    connect(&navigation_thread_, &QThread::finished, navigation, &QObject::deleteLater);
+    connect(this, &robot::navigationRobotInput, navigation, &NavigationWorker::processRobot, Qt::QueuedConnection);
+    connect(this, &robot::navigationLidarInput, navigation, &NavigationWorker::processLidar, Qt::QueuedConnection);
+    connect(this, &robot::navigationSettingsInput, navigation, &NavigationWorker::configure, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::positionUpdated, this, &robot::publishPosition, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::lidarReady, this, &robot::publishDeskewedLidar, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::statusUpdated, this, &robot::publishNavigationStatus, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::displayReset, this, &robot::resetLidarDisplay, Qt::QueuedConnection);
+    navigation_thread_.setObjectName("Navigation");
+    navigation_thread_.start();
     #ifndef DISABLE_OPENCV
     qRegisterMetaType<cv::Mat>("cv::Mat");
 #endif
@@ -12,11 +30,20 @@ qRegisterMetaType<skeleton>("skeleton");
 #endif
 }
 
+robot::~robot()
+{
+    navigation_thread_.quit();
+    navigation_thread_.wait();
+}
+
+void robot::configureNavigation(const NavigationSettings& settings)
+{
+    emit navigationSettingsInput(settings);
+}
+
 void robot::initAndStartRobot(std::string ipaddress)
 {
 
-    forwardspeed=0;
-    rotationspeed=0;
     ///setovanie veci na komunikaciu s robotom/lidarom/kamerou.. su tam adresa porty a callback.. laser ma ze sa da dat callback aj ako lambda.
     /// lambdy su super, setria miesto a ak su rozumnej dlzky,tak aj prehladnost... ak ste o nich nic nepoculi poradte sa s vasim doktorom alebo lekarnikom...
     robotCom.setLaserParameters(ipaddress,52999,5299,/*[](LaserMeasurement dat)->int{std::cout<<"som z lambdy callback"<<std::endl;return 0;}*/std::bind(&robot::processThisLidar,this,std::placeholders::_1));
@@ -32,16 +59,31 @@ void robot::initAndStartRobot(std::string ipaddress)
 #endif
     ///ked je vsetko nasetovane tak to tento prikaz spusti (ak nieco nieje setnute,tak to normalne nenastavi.cize ak napr nechcete kameru,vklude vsetky info o nej vymazte)
     robotCom.robotStart();
-
-
 }
 
 void robot::setSpeedVal(double forw, double rots)
 {
+    std::lock_guard<std::mutex> lock(control_mutex_);
     forwardspeed=forw;
     rotationspeed=rots;
-    useDirectCommands=0;
+    gesture_control_enabled_ = false;
 }
+
+void robot::setGestureControlEnabled(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    gesture_control_enabled_ = enabled;
+    forwardspeed = 0.0;
+    rotationspeed = 0.0;
+}
+
+#ifndef DISABLE_SKELETON
+void robot::updateGestures(const skeleton& data)
+{
+    std::lock_guard<std::mutex> lock(control_mutex_);
+    gesture_parser.process(data);
+}
+#endif
 
 void robot::setSpeed(double forw, double rots)
 {
@@ -53,13 +95,13 @@ void robot::setSpeed(double forw, double rots)
         robotCom.setArcSpeed(forw,forw/rots);
     else
         robotCom.setTranslationSpeed(0);
-    useDirectCommands=1;
 }
 
 ///toto je calback na data z robota, ktory ste podhodili robotu vo funkcii initAndStartRobot
 /// vola sa vzdy ked dojdu nove data z robota. nemusite nic riesit, proste sa to stane
 int robot::processThisRobot(TKobukiData robotdata)
 {
+    emit navigationRobotInput(robotdata);
 
 
     ///tu mozete robit s datami z robota
@@ -74,48 +116,39 @@ int robot::processThisRobot(TKobukiData robotdata)
     }
 
 
-///TU PISTE KOD... TOTO JE TO MIESTO KED NEVIETE KDE ZACAT,TAK JE TO NAOZAJ TU. AK AJ TAK NEVIETE, SPYTAJTE SA CVICIACEHO MA TU NATO STRING KTORY DA DO HLADANIA XXX
-
-    ///kazdy piaty krat, aby to ui moc nepreblikavalo..
-    if(datacounter%5==0)
+    double commandSpeed;
+    double commandRotation;
     {
+        std::lock_guard<std::mutex> lock(control_mutex_);
+        const double speedScale = speed_scale_.load();
+        const double angularSpeedScale = angular_speed_scale_.load();
+        controller.setLimits(MIN_VEL * speedScale, MAX_VEL * speedScale,
+                             MIN_ANG_VEL * angularSpeedScale, MAX_ANG_VEL * angularSpeedScale,
+                             MAX_A * accel_scale_.load(), MAX_E * angular_accel_scale_.load());
 
-        ///ak nastavite hodnoty priamo do prvkov okna,ako je to na tychto zakomentovanych riadkoch tak sa moze stat ze vam program padne
-        // ui->lineEdit_2->setText(QString::number(robotdata.EncoderRight));
-        //ui->lineEdit_3->setText(QString::number(robotdata.EncoderLeft));
-        //ui->lineEdit_4->setText(QString::number(robotdata.GyroAngle));
-        /// lepsi pristup je nastavit len nejaku premennu, a poslat signal oknu na prekreslenie
-        /// okno pocuva vo svojom slote a vasu premennu nastavi tak ako chcete. prikaz emit to presne takto spravi
-        /// viac o signal slotoch tu: https://doc.qt.io/qt-5/signalsandslots.html
-        ///posielame sem nezmysli.. pohrajte sa nech sem idu zmysluplne veci
-        emit publishPosition(x,y,fi);
-        ///toto neodporucam na nejake komplikovane struktury.signal slot robi kopiu dat. radsej vtedy posielajte
-        /// prazdny signal a slot bude vykreslovat strukturu (vtedy ju musite mat samozrejme ako member premmennu v mainwindow.ak u niekoho najdem globalnu premennu,tak bude cistit bludisko zubnou kefkou.. kefku dodam)
-        /// vtedy ale odporucam pouzit mutex, aby sa vam nestalo ze budete pocas vypisovania prepisovat niekde inde
-
+        if (!gesture_control_enabled_) {
+            controller.setLinVel(forwardspeed / M_TO_MM);
+            controller.setAngVel(rotationspeed);
+        } else if (!gesture_parser.isValid()) {
+            controller.setLinVel(0);
+            controller.setAngVel(0);
+        } else {
+            controller.setLinVel(gesture_parser.getRightHandDelta() * MAX_VEL * speedScale);
+            controller.setAngVel(-gesture_parser.getLeftHandDelta() * MAX_ANG_VEL * angularSpeedScale);
+        }
+        controller.update(1 / 40.0);
+        commandSpeed = controller.getCmdVel() * M_TO_MM;
+        commandRotation = controller.getCmdAngVel();
     }
-    ///---tu sa posielaju rychlosti do robota... vklude zakomentujte ak si chcete spravit svoje
-    if(useDirectCommands==0)
-    {
-        if(forwardspeed==0 && rotationspeed!=0)
-            robotCom.setRotationSpeed(rotationspeed);
-        else if(forwardspeed!=0 && rotationspeed==0)
-            robotCom.setTranslationSpeed(forwardspeed);
-        else if((forwardspeed!=0 && rotationspeed!=0))
-            robotCom.setArcSpeed(forwardspeed,forwardspeed/rotationspeed);
-        else
-            robotCom.setTranslationSpeed(0);
-    }
-    datacounter++;
+    setSpeed(commandSpeed, commandRotation);
 
     return 0;
-
 }
 
 int robot::processThisAMCLPosition(float x, float y, float theta)
 {
     std::cout<<"moja amcl poloha je "<<x<<" "<<y<<" "<<theta<<std::endl;
-    emit publishAMCLPosition(x,y,fi);
+    emit publishAMCLPosition(x,y,theta);
     return 0;
 }
 
@@ -123,6 +156,8 @@ int robot::processThisAMCLPosition(float x, float y, float theta)
 /// vola sa ked dojdu nove data z lidaru
 int robot::processThisLidar(LaserMeasurement laserData)
 {
+    if (laserData.numberOfScans <= 0 || laserData.numberOfScans > 1000) return -1;
+    emit navigationLidarInput(laserData);
 
     if(startLoging==true)
     {
@@ -171,3 +206,12 @@ int robot::processThisSkeleton(skeleton skeledata)
     return 0;
 }
 #endif
+
+void robot::setControlLimits(double speedScale, double accelScale,
+                             double angularSpeedScale, double angularAccelScale)
+{
+    speed_scale_.store(speedScale);
+    accel_scale_.store(accelScale);
+    angular_speed_scale_.store(angularSpeedScale);
+    angular_accel_scale_.store(angularAccelScale);
+}

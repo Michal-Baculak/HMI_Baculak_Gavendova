@@ -36,13 +36,9 @@ class MainWindow : public QMainWindow
 public:
     #ifndef DISABLE_OPENCV
     bool useCamera1;
-    int actIndex;
-    cv::Mat frame[3];
 #endif
 
 #ifndef DISABLE_SKELETON
-    int updateSkeletonPicture;
-        skeleton skeleJoints;
 #endif
     explicit MainWindow(QWidget *parent = 0);
     ~MainWindow();
@@ -63,7 +59,7 @@ public:
     void on_pushButton_clicked();
 
 
-    int paintThisLidar(const LaserMeasurement &laserData);
+    void configureNavigation();
 #ifndef DISABLE_OPENCV
     int paintThisCamera(const cv::Mat &cameraData);
 #endif
@@ -72,15 +68,14 @@ public:
 #endif
     void on_pushButton_10_clicked();
 
-private:
 
+
+private:
     robot _robot;
     //--skuste tu nic nevymazat... pridavajte co chcete, ale pri odoberani by sa mohol stat nejaky drobny problem, co bude vyhadzovat chyby
     Ui::MainWindow *ui;
-     void paintEvent(QPaintEvent *event);// Q_DECL_OVERRIDE;
-     int updateLaserPicture;
-     LaserMeasurement copyOfLaserData;
-         int datacounter;
+     NavigationSettings navigation_settings_;
+     double lidar_view_range_ = 6.0;
      std::string ipaddress;
 
 
@@ -93,7 +88,8 @@ private:
 #ifndef DISABLE_AMCL
      void setUiAMCLValues(double robotX,double robotY,double robotFi);
 #endif
-
+     void loadRegulatorLimits();
+     void loadGestureSettings();
 };
 
 #endif // MAINWINDOW_H

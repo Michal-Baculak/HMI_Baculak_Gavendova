@@ -219,11 +219,7 @@ void libRobot::imageViewer()
             break;
         cap >> frameBuf;
 
-
-
-
-        std::cout<<"doslo toto "<<frameBuf.rows<<" "<<frameBuf.cols<<std::endl;
-
+        // std::cout<<"doslo toto "<<frameBuf.rows<<" "<<frameBuf.cols<<std::endl;
 
         // tu sa vola callback..
         std::async(std::launch::async, [this](cv::Mat camdata) { camera_callback(camdata.clone()); },frameBuf);

@@ -1,0 +1,115 @@
+# Odometry and lidar deskewing
+
+Small C++11 layers with no Qt, OpenCV, communication, or mapping dependencies.
+The application feeds live robot/lidar callbacks into these layers through a dedicated
+`NavigationWorker`. Odometry updates X/Y/Rot; the lidar widget overlays independent
+raw points (blue) and deskewed points (green).
+
+## Input contract
+
+- Robot and individual lidar timestamps are acquisition times from one shared
+  32-bit counter; each lidar packet is one full revolution.
+- The live setup uses **microseconds**: `seconds_per_tick = 0.000001` by default.
+  A 30000-tick robot interval is 0.03 seconds. The former millisecond assumption
+  produced apparent 30-second intervals and scans older than retained pose history.
+  Other units remain selectable under **Lidar settings**. One `TimestampConverter`
+  instance serves both streams, including wraparound and delayed beams. Its output
+  is seconds relative to the first converted timestamp, so earlier beams may be
+  negative. Differences from the newest timestamp must be less than half a period.
+- Reset the converter, odometry, and history together after a source clock restart.
+  A restart cannot be distinguished automatically from delayed data or wraparound.
+- Convert units at the boundary: meters, radians, counterclockwise-positive angles,
+  x forward and y left. `WheelSample` uses cumulative unsigned 16-bit encoder counts.
+- Optional gyro input is an angle in radians with `has_gyro_heading=true` on every
+  accepted sample. Odometry uses wrapped angle increments, not an absolute world yaw.
+  Gyro changes must be less than pi per sample. No fusion or bias estimation is added.
+
+The live packet adapter uses `TKobukiData::synctimestamp`, `EncoderLeft`,
+`EncoderRight`, and optionally `GyroAngle`; lidar input comes from `LaserData`.
+Timestamp tick duration, angle sign, gyro scaling, and laser mounting are explicit
+deployment settings. Do not infer a free-space ray from a failed/zero-range return.
+
+## Layers and ownership
+
+```text
+Shared timestamp conversion
+    robot sample -> Odometry -> RobotState -> PoseHistory
+    lidar scan ------------------------------> ScanDeskewer -> odom-frame rays
+```
+
+`Odometry` integrates exact constant-curvature wheel motion, including counter
+wraparound, and derives velocities from measured acquisition intervals. The first
+sample establishes baselines. Duplicate/older samples are rejected without changing
+state. Fewer than 32768 ticks per wheel per accepted interval are required; exactly
+half a counter period is rejected as ambiguous. Default wheel scales and separation
+come from the repository and require calibration before deployment.
+
+`PoseHistory` retains three seconds by default, interpolates linear position and
+shortest-angle heading, and never extrapolates. Its default maximum interpolation
+gap is 0.1 seconds; tune this to expected telemetry rate and acceptable dropped data.
+Linear position interpolation is an approximation between poses during curved motion.
+
+`ScanDeskewer` transforms each valid beam origin and endpoint into `odom` using
+the pose at that beam's acquisition time and the fixed `laser_in_base` mounting
+pose. It preserves order, time, and hit/free-space flags. Default accepted ranges
+are 0.05–12 m. Invalid ranges/angles are skipped rather than turned into clearing rays.
+
+Results are `Success`, `EmptyScan`, `InvalidScan`, or `MissingPose`. Failure clears
+the output, so callers cannot accidentally integrate a partial or old scan. The
+worker holds a `MissingPose` scan until newer odometry brackets the last beam,
+with at most five queued scans and a 250 ms host-time wait. Expired scans are dropped.
+The visible diagnostic label reports scan/odometry time ranges and robot intervals.
+Raw rendering does not depend on timestamp or pose coverage; stale data is marked.
+
+All layers are single-owner and have no internal locking. Serialize robot and lidar
+processing is serialized in the navigation worker; do not access shared instances concurrently
+from the existing communication callbacks.
+
+## Example flow (normalized inputs)
+
+```cpp
+navigation::TimestampConverter clock(seconds_per_tick); // deployment setting
+navigation::Odometry odometry;
+navigation::PoseHistory history;
+navigation::DeskewConfig config;
+config.laser_in_base.x = lidar_offset_x_m;
+config.laser_in_base.y = lidar_offset_y_m;
+config.laser_in_base.heading = lidar_yaw_rad;
+navigation::ScanDeskewer deskewer(config);
+
+// Serialized robot input:
+navigation::WheelSample wheel;
+wheel.timestamp = clock.toSeconds(robot_timestamp);
+wheel.left_encoder = left_encoder;
+wheel.right_encoder = right_encoder;
+if (odometry.update(wheel)) history.add(odometry.state());
+
+// Serialized scan input: convert each beam's timestamp, range, and angle first.
+navigation::DeskewedScan corrected;
+const auto status = deskewer.deskew(normalized_scan, history, corrected);
+// Integrate corrected.rays only when status == DeskewStatus::Success.
+```
+
+## Standalone build and checks
+
+With a configured C++ compiler:
+
+```text
+cmake -S demoRMR/navigation -B build/navigation-layers -DNAVIGATION_BUILD_TESTS=ON
+cmake --build build/navigation-layers
+ctest --test-dir build/navigation-layers --output-on-failure
+```
+
+For the installed MinGW toolchain on this workspace:
+
+```text
+cmake -S demoRMR/navigation -B build/navigation-layers-gcc -G "MinGW Makefiles" -DCMAKE_CXX_COMPILER=E:/Programs/Qt/Tools/mingw1310_64/bin/g++.exe -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/navigation-layers-gcc
+ctest --test-dir build/navigation-layers-gcc --output-on-failure
+```
+
+Tests cover clock and encoder wraparound, delayed timestamps, straight/reverse/arc/
+rotation motion, gyro wraparound, missing history, interpolation gaps, mounting
+translation/yaw, invalid returns, and a synthetic moving full-revolution scan whose
+deskewed wall is straight. The user verified live deskewing visually after selecting
+microseconds. Wheel scales, mounting, and optional gyro still require calibration.
