@@ -5,11 +5,18 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <stdexcept>
 
 namespace {
 const double pi = 3.14159265358979323846;
 const std::size_t max_pending_scans = 5;
 const std::chrono::milliseconds max_scan_wait(250);
+std::chrono::steady_clock::time_point receiveTime(qint64 nanoseconds)
+{
+    if (nanoseconds == 0) return std::chrono::steady_clock::now();
+    return std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::nanoseconds(nanoseconds)));
+}
 }
 
 NavigationWorker::NavigationWorker(QObject* parent)
@@ -36,6 +43,8 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         navigation::ScanDeskewer deskewer(settings.deskew);
         navigation::LocalMapper mapper(settings.mapping);
         navigation::CostmapBuilder costmap_builder(settings.inflation);
+        navigation::TrajectoryPlanner planner(settings.planner);
+        if (!navigation::validLimits(settings.motion)) throw std::invalid_argument("Invalid motion limits");
         if (settings.lidar_angle_sign != 1.0 && settings.lidar_angle_sign != -1.0) {
             emit statusUpdated("Invalid lidar angle direction");
             return;
@@ -55,12 +64,16 @@ void NavigationWorker::configure(const NavigationSettings& settings)
     dropped_scans_ = 0;
     last_published_time_ = -1e100;
     robot_interval_ = 0.0;
+    const quint64 generation = snapshot_.generation + 1;
+    snapshot_ = NavigationSnapshot();
+    snapshot_.generation = generation;
+    emit snapshotReady(snapshot_);
     emit displayReset();
     emit positionUpdated(0, 0, 0);
     emit statusUpdated("Navigation reset; waiting for fresh odometry and lidar");
 }
 
-void NavigationWorker::processRobot(const TKobukiData& data)
+void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
 {
     navigation::WheelSample sample;
     sample.timestamp = clock_.toSeconds(data.synctimestamp);
@@ -78,19 +91,23 @@ void NavigationWorker::processRobot(const TKobukiData& data)
     poses_.add(odometry_.state());
     mapper_.expire(sample.timestamp);
     if (had_previous) robot_interval_ = sample.timestamp - previous_time;
+    snapshot_.state = odometry_.state();
+    snapshot_.robot_received = receiveTime(received_ns);
+    snapshot_.has_odometry = true;
+    emit snapshotReady(snapshot_);
     const navigation::Pose2D& pose = odometry_.state().pose;
     emit positionUpdated(pose.x, pose.y, pose.heading);
     processPendingScans();
 }
 
-void NavigationWorker::processLidar(const LaserMeasurement& data)
+void NavigationWorker::processLidar(const LaserMeasurement& data, qint64 received_ns)
 {
     if (data.numberOfScans <= 0 || data.numberOfScans > 1000) {
         emit statusUpdated("Rejected invalid lidar packet length");
         return;
     }
     PendingScan pending;
-    pending.received = std::chrono::steady_clock::now();
+    pending.received = receiveTime(received_ns);
     pending.scan.beams.reserve(data.numberOfScans);
     for (int i = 0; i < data.numberOfScans; ++i) {
         const LaserData& input = data.Data[i];
@@ -173,6 +190,9 @@ void NavigationWorker::processPendingScans()
             mapper_.integrate(frame.corrected, odometry_.state().pose);
             frame.map = mapper_.snapshot();
             frame.costmap = costmap_builder_.build(frame.map);
+            snapshot_.costmap = std::make_shared<const navigation::Costmap>(frame.costmap);
+            snapshot_.lidar_received = item->received;
+            emit snapshotReady(snapshot_);
             emit lidarReady(frame);
             emit statusUpdated(QString("Deskew + map + costmap active: %1 rays, t=%2 s, dropped %3")
                 .arg(static_cast<int>(frame.corrected.rays.size())).arg(frame.timestamp, 0, 'f', 3)
@@ -185,6 +205,10 @@ void NavigationWorker::processPendingScans()
 void NavigationWorker::clearMap()
 {
     mapper_.clear();
+    ++snapshot_.generation;
+    snapshot_.costmap.reset();
+    snapshot_.lidar_received = std::chrono::steady_clock::time_point();
+    emit snapshotReady(snapshot_);
     emit mapCleared();
     emit statusUpdated("Map cleared; odometry retained");
 }

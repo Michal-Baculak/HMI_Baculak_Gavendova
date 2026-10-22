@@ -17,6 +17,7 @@ add_executable(demoRMR
     lidar_view.cpp
     velocity_joystick.h
     velocity_joystick.cpp
+    planning_worker.h planning_worker.cpp
 )
 
 target_include_directories(demoRMR PRIVATE
@@ -80,6 +81,7 @@ if(DEMORMR_BUILD_TESTS)
         navigation_worker.h navigation_worker.cpp
         lidar_view.h lidar_view.cpp
         velocity_joystick.h velocity_joystick.cpp
+        planning_worker.h planning_worker.cpp
     )
     target_include_directories(live_lidar_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(live_lidar_tests PRIVATE navigation_layers librobot

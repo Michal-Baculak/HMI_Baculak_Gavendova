@@ -116,6 +116,18 @@
         <property name="checked"><bool>true</bool></property>
        </widget>
       </item>
+      <item row="6" column="0" colspan="2">
+       <widget class="QCheckBox" name="checkBox_assisted_control">
+        <property name="text"><string>Assisted control</string></property>
+        <property name="toolTip"><string>Use replanned trajectories with cost and braking checks. Disabled: manual commands with path preview. Disabling requests a stop.</string></property>
+       </widget>
+      </item>
+      <item row="6" column="2">
+       <widget class="QCheckBox" name="checkBox_paths">
+        <property name="text"><string>Trajectory paths</string></property>
+        <property name="checked"><bool>true</bool></property>
+       </widget>
+      </item>
       <item row="1" column="2">
        <widget class="QPushButton" name="pushButton_5">
         <property name="sizePolicy">
@@ -400,6 +412,18 @@
        </layout>
       </item>
      </layout>
+    </item>
+    <item row="4" column="0" colspan="2">
+     <widget class="QLabel" name="label_control_status">
+      <property name="text"><string>Manual control; trajectory preview only</string></property>
+      <property name="wordWrap"><bool>true</bool></property>
+     </widget>
+    </item>
+    <item row="5" column="0" colspan="2">
+     <widget class="QLabel" name="label_planning_status">
+      <property name="text"><string>Planner waiting for odometry and costmap</string></property>
+      <property name="wordWrap"><bool>true</bool></property>
+     </widget>
     </item>
     <item row="3" column="0" colspan="2">
      <widget class="QLabel" name="label_navigation_status">

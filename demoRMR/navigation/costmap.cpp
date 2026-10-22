@@ -67,15 +67,21 @@ std::vector<double> squaredDistances(const OccupancyGrid& map, bool include_unkn
 }
 }
 
-float Costmap::costAt(double x, double y) const
+float Costmap::costAt(double x, double y, double extra_clearance) const
 {
-    if (!std::isfinite(x) || !std::isfinite(y) || resolution <= 0) return 1.0f;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(extra_clearance) ||
+        extra_clearance < 0 || resolution <= 0) return 1.0f;
     const double column = (x - origin_x) / resolution;
     const double row = (y - origin_y) / resolution;
     if (column < 0 || row < 0 || column >= width || row >= height) return 1.0f;
     const std::size_t index = static_cast<int>(std::floor(row)) * width + static_cast<int>(std::floor(column));
     if (index >= costs.size() || costs[index] < 0) return 1.0f;
-    return costs[index];
+    if (extra_clearance == 0) return costs[index];
+    if (index >= clearance.size() || index >= obstacle_clearance.size() ||
+        clearance[index] - extra_clearance <= hard_radius) return 1.0f;
+    const double gap = obstacle_clearance[index] - extra_clearance - hard_radius;
+    if (gap >= soft_inflation) return 0.0f;
+    return std::min(std::nextafter(1.0f, 0.0f), static_cast<float>(std::exp(-cost_decay * gap)));
 }
 
 bool Costmap::isTraversable(double x, double y, double max_cost) const
@@ -110,6 +116,9 @@ Costmap CostmapBuilder::build(const OccupancyGrid& map) const
     result.origin_x = map.origin_x;
     result.origin_y = map.origin_y;
     result.timestamp = map.timestamp;
+    result.hard_radius = config_.robot_radius + config_.hard_margin;
+    result.soft_inflation = config_.soft_inflation;
+    result.cost_decay = config_.cost_decay;
     result.costs.resize(map.cells.size());
     result.obstacle_clearance.resize(map.cells.size());
     result.clearance.resize(map.cells.size());

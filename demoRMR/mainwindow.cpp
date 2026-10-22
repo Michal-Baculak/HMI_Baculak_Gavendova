@@ -38,6 +38,12 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(&_robot, &robot::publishLidar, ui->widget, &LidarView::setRawScan);
     connect(&_robot, &robot::resetLidarDisplay, ui->widget, &LidarView::clearScan);
     connect(&_robot, &robot::resetMapDisplay, ui->widget, &LidarView::clearMap);
+    connect(&_robot, &robot::publishPlan, ui->widget, &LidarView::setPlan);
+    connect(&_robot, &robot::publishPlan, this, [this](const PlanningResult& result) {
+        ui->label_planning_status->setText(QString("Plan: %1 (%2 ms)")
+            .arg(QString::fromStdString(result.plan.reason)).arg(result.plan.milliseconds, 0, 'f', 1));
+    });
+    connect(&_robot, &robot::publishControlStatus, ui->label_control_status, &QLabel::setText);
     connect(&_robot, &robot::publishNavigationStatus, this, [this](const QString& text) {
         ui->statusBar->showMessage(text);
         ui->label_navigation_status->setText(text);
@@ -46,6 +52,11 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(ui->checkBox_deskewed_lidar, &QCheckBox::toggled, ui->widget, &LidarView::setDeskewedVisible);
     connect(ui->checkBox_occupancy_map, &QCheckBox::toggled, ui->widget, &LidarView::setMapVisible);
     connect(ui->checkBox_costmap, &QCheckBox::toggled, ui->widget, &LidarView::setCostmapVisible);
+    connect(ui->checkBox_paths, &QCheckBox::toggled, ui->widget, &LidarView::setPathsVisible);
+    connect(ui->checkBox_assisted_control, &QCheckBox::toggled, this, [this](bool enabled) {
+        _robot.setAssistedControlEnabled(enabled);
+        if (!enabled) ui->checkBox_gesture_control->setChecked(false);
+    });
     connect(ui->button_clear_map, &QPushButton::clicked, &_robot, &robot::clearNavigationMap);
     connect(ui->button_lidar_settings, &QPushButton::clicked, this, &MainWindow::configureNavigation);
 #ifndef DISABLE_OPENCV
@@ -318,6 +329,16 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* hard_margin = number("Hard inflation margin (m)", navigation_settings_.inflation.hard_margin, 0, 1, 2);
     QDoubleSpinBox* soft_inflation = number("Soft extent beyond hard inflation (m)", navigation_settings_.inflation.soft_inflation, 0, 3, 2);
     QDoubleSpinBox* cost_decay = number("Soft cost decay (1/m)", navigation_settings_.inflation.cost_decay, 0.1, 20, 1);
+    QDoubleSpinBox* horizon = number("Planning horizon (s)", navigation_settings_.planner.horizon, 0.5, 10, 1);
+    QDoubleSpinBox* beam_width = number("Planner beam width", navigation_settings_.planner.beam_width, 5, 200, 0);
+    QDoubleSpinBox* plan_budget = number("Planning time budget (ms)", navigation_settings_.planner.time_budget_ms, 10, 1000, 0);
+    QDoubleSpinBox* plan_age = number("Maximum plan age (s)", navigation_settings_.planner.max_plan_age, 0.2, 2, 2);
+    QDoubleSpinBox* slow_cost = number("Maximum cost at zero speed", navigation_settings_.planner.slow_cost, 0.01, 0.99, 2);
+    QDoubleSpinBox* fast_cost = number("Maximum cost at 1 m/s", navigation_settings_.planner.fast_cost, 0.01, 0.99, 2);
+    QDoubleSpinBox* acceleration = number("Assisted acceleration (m/s2)", navigation_settings_.motion.acceleration, 0.1, 2, 2);
+    QDoubleSpinBox* braking = number("Assumed braking capability (m/s2)", navigation_settings_.motion.braking, 0.1, 2, 2);
+    QDoubleSpinBox* yaw_acceleration = number("Assisted angular acceleration (rad/s2)", navigation_settings_.motion.angular_acceleration, 0.2, 8, 1);
+    QDoubleSpinBox* latency = number("Command latency allowance (s)", navigation_settings_.planner.command_latency, 0, 1, 2);
     QCheckBox* gyro = new QCheckBox("Use gyro heading increments (0.01 degree units)", &dialog);
     gyro->setChecked(navigation_settings_.odometry.use_gyro_heading);
     form->addRow(gyro);
@@ -328,6 +349,12 @@ void MainWindow::configureNavigation()
     if (dialog.exec() != QDialog::Accepted) return;
     if (min_range->value() > max_range->value()) {
         QMessageBox::warning(this, "Invalid range", "Minimum range must not exceed maximum range.");
+        return;
+    }
+    if (fast_cost->value() > slow_cost->value() || plan_budget->value() >= plan_age->value() * 1000) {
+        QMessageBox::warning(this, "Invalid planner settings",
+            "Fast-speed cost tolerance must not exceed slow-speed tolerance.\n"
+            "Planning time budget must be shorter than maximum plan age.");
         return;
     }
     navigation_settings_.seconds_per_tick = units->currentData().toDouble();
@@ -348,6 +375,16 @@ void MainWindow::configureNavigation()
     navigation_settings_.inflation.hard_margin = hard_margin->value();
     navigation_settings_.inflation.soft_inflation = soft_inflation->value();
     navigation_settings_.inflation.cost_decay = cost_decay->value();
+    navigation_settings_.planner.horizon = horizon->value();
+    navigation_settings_.planner.beam_width = static_cast<int>(beam_width->value());
+    navigation_settings_.planner.time_budget_ms = plan_budget->value();
+    navigation_settings_.planner.max_plan_age = plan_age->value();
+    navigation_settings_.planner.slow_cost = slow_cost->value();
+    navigation_settings_.planner.fast_cost = fast_cost->value();
+    navigation_settings_.planner.command_latency = latency->value();
+    navigation_settings_.motion.acceleration = acceleration->value();
+    navigation_settings_.motion.braking = braking->value();
+    navigation_settings_.motion.angular_acceleration = yaw_acceleration->value();
     lidar_view_range_ = view_range->value();
     ui->widget->setViewRange(lidar_view_range_);
     ui->widget->setNavigationSettings(navigation_settings_);

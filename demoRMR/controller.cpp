@@ -29,6 +29,14 @@ void Controller::update(double dt)
     ang_vel_acc_ = ang_vel_acc_ + dt * epsilon_clamped;
 }
 
+void Controller::resetVelocity(double linear, double angular)
+{
+    lin_vel_acc_ = linear;
+    ang_vel_acc_ = angular;
+    lin_vel_SP_ = linear;
+    ang_vel_SP_ = angular;
+}
+
 void Controller::init(double lin_vel_min,
                       double lin_vel_max,
                       double ang_vel_min,

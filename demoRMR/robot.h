@@ -9,6 +9,7 @@
 #include <mutex>
 #include <QThread>
 #include "navigation_worker.h"
+#include "planning_worker.h"
 #ifndef DISABLE_OPENCV
 
 #include "opencv2/core/utility.hpp"
@@ -44,6 +45,7 @@ public:
     void setSpeedVal(double forw,double rots);
     void setGestureControlEnabled(bool enabled);
     void setJoystickInput(double forward, double turn);
+    void setAssistedControlEnabled(bool enabled);
     void configureNavigation(const NavigationSettings& settings);
     void clearNavigationMap();
 #ifndef DISABLE_SKELETON
@@ -60,9 +62,12 @@ signals:
     void resetLidarDisplay();
     void resetMapDisplay();
     void navigationMapClearInput();
-    void navigationRobotInput(const TKobukiData& data);
-    void navigationLidarInput(const LaserMeasurement& data);
+    void navigationRobotInput(const TKobukiData& data, qint64 received_ns);
+    void navigationLidarInput(const LaserMeasurement& data, qint64 received_ns);
     void navigationSettingsInput(const NavigationSettings& settings);
+    void planningInput(const PlanningRequest& request);
+    void publishPlan(const PlanningResult& result);
+    void publishControlStatus(const QString& text);
     #ifndef DISABLE_OPENCV
     void publishCamera(const cv::Mat &camframe);
 #endif
@@ -74,6 +79,27 @@ private:
     Controller controller;
     std::mutex control_mutex_;
     bool gesture_control_enabled_ = true;
+    bool joystick_control_ = false;
+    bool assisted_control_enabled_ = false;
+    bool planning_busy_ = false;
+    bool received_robot_data_ = false;
+    bool shutting_down_ = false;
+    quint64 control_epoch_ = 0;
+    quint64 expected_navigation_generation_ = 0;
+    NavigationSettings navigation_settings_;
+    NavigationSnapshot navigation_snapshot_;
+    std::shared_ptr<const PlanningResult> current_plan_;
+    navigation::VelocityCommand last_intent_;
+    std::chrono::steady_clock::time_point last_robot_received_;
+    std::chrono::steady_clock::time_point last_gesture_received_;
+    std::chrono::steady_clock::time_point last_joystick_received_;
+    std::chrono::steady_clock::time_point last_planning_request_;
+    std::chrono::steady_clock::time_point last_control_status_;
+    navigation::MotionLimits motionLimits() const;
+    void acceptPlan(const PlanningResult& result);
+    navigation::VelocityCommand assistedCommand(const navigation::VelocityCommand& intent,
+        const navigation::MotionLimits& limits, double dt,
+        std::chrono::steady_clock::time_point now, QString& status);
 
     std::atomic<double> speed_scale_{1.0};
     std::atomic<double> accel_scale_{1.0};
@@ -81,6 +107,7 @@ private:
     std::atomic<double> angular_accel_scale_{1.0};
 
     QThread navigation_thread_;
+    QThread planning_thread_;
 
     const double MAX_VEL = 0.70, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
     const double MAX_A = 2.0, MAX_E = 5 * PI;

@@ -52,6 +52,7 @@ void LidarView::setFrame(const LidarFrame& frame)
 void LidarView::clearScan()
 {
     frame_ = LidarFrame();
+    plan_ = PlanningResult();
     has_frame_ = false;
     has_raw_ = false;
     raw_base_points_.clear();
@@ -67,11 +68,19 @@ void LidarView::clearMap()
     costmap_image_ = QImage();
     frame_.map = navigation::OccupancyGrid();
     frame_.costmap = navigation::Costmap();
+    plan_ = PlanningResult();
     update();
 }
 
 void LidarView::setMapVisible(bool visible) { show_map_ = visible; update(); }
 void LidarView::setCostmapVisible(bool visible) { show_costmap_ = visible; update(); }
+void LidarView::setPathsVisible(bool visible) { show_paths_ = visible; update(); }
+void LidarView::setPlan(const PlanningResult& plan)
+{
+    plan_ = plan;
+    plan_age_.restart();
+    update();
+}
 
 void LidarView::setRawScan(const LaserMeasurement& scan)
 {
@@ -177,6 +186,26 @@ void LidarView::paintEvent(QPaintEvent*)
             for (const navigation::DeskewedRay& ray : frame_.corrected.rays) painter.drawEllipse(screen(ray.endpoint), 1.8, 1.8);
         }
         painter.setOpacity(1.0);
+        if (show_paths_) {
+            if (plan_age_.isValid() && plan_age_.elapsed() + plan_.plan.milliseconds > settings_.planner.max_plan_age * 1000) {
+                painter.setOpacity(0.3);
+            }
+            const auto draw_path = [&](const navigation::Trajectory& trajectory, const QColor& color, Qt::PenStyle style) {
+                painter.setPen(QPen(color, 2, style));
+                for (std::size_t i = 1; i < trajectory.states.size(); ++i) {
+                    navigation::Point2D previous;
+                    previous.x = trajectory.states[i - 1].pose.x;
+                    previous.y = trajectory.states[i - 1].pose.y;
+                    navigation::Point2D next;
+                    next.x = trajectory.states[i].pose.x;
+                    next.y = trajectory.states[i].pose.y;
+                    painter.drawLine(screen(previous), screen(next));
+                }
+            };
+            draw_path(plan_.plan.reference, QColor(100, 190, 255), Qt::DashLine);
+            draw_path(plan_.plan.trajectory, QColor(80, 255, 180), Qt::SolidLine);
+            painter.setOpacity(1.0);
+        }
         painter.setPen(QPen(QColor(235, 120, 100), 2));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(center, settings_.inflation.robot_radius * scale, settings_.inflation.robot_radius * scale);
@@ -185,6 +214,7 @@ void LidarView::paintEvent(QPaintEvent*)
         painter.drawText(12, 22, "Blue: raw | Green: deskewed | Grid: 1 m | Forward: up");
         painter.drawText(12, 40, "Map: amber occupied | blue-gray free | dark unknown");
         if (show_costmap_) painter.drawText(12, 58, "Inflation: red forbidden | amber soft cost (speed-independent)");
+        if (show_paths_) painter.drawText(12, 76, "Paths: dashed cyan requested | solid mint replanned");
         const QString raw_state = !has_raw_ ? "Raw: waiting for lidar packets" :
             QString("Raw: %1 points, age %2 ms").arg(static_cast<int>(raw_base_points_.size())).arg(raw_age_.elapsed());
         const QString deskew_state = !has_frame_ ? "Deskew: waiting for pose coverage" :

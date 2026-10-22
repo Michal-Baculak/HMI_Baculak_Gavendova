@@ -3,6 +3,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTimer>
 #include <algorithm>
 #include <cmath>
 
@@ -11,6 +12,11 @@ VelocityJoystick::VelocityJoystick(QWidget* parent) : QWidget(parent)
     setMinimumSize(160, 160);
     setFocusPolicy(Qt::StrongFocus);
     setToolTip("Drag: up/down = forward/back, left/right = turn. Release or Escape = stop.");
+    QTimer* heartbeat = new QTimer(this);
+    connect(heartbeat, &QTimer::timeout, this, [this]() {
+        if (active_) emit velocityChanged(-deflection_.y(), -deflection_.x());
+    });
+    heartbeat->start(50);
 }
 
 double VelocityJoystick::radius() const

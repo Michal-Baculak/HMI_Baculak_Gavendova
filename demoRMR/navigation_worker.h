@@ -6,11 +6,13 @@
 #include "navigation/timestamp_converter.hpp"
 #include "navigation/local_mapper.hpp"
 #include "navigation/costmap.hpp"
+#include "navigation/trajectory_planner.hpp"
 
 #include <QObject>
 #include <QString>
 #include <chrono>
 #include <deque>
+#include <memory>
 
 struct NavigationSettings {
     // Shared acquisition clock uses microseconds, verified on the live setup.
@@ -20,6 +22,17 @@ struct NavigationSettings {
     navigation::DeskewConfig deskew;
     navigation::MapperConfig mapping;
     navigation::CostmapConfig inflation;
+    navigation::PlannerConfig planner;
+    navigation::MotionLimits motion;
+};
+
+struct NavigationSnapshot {
+    navigation::RobotState state;
+    std::shared_ptr<const navigation::Costmap> costmap;
+    std::chrono::steady_clock::time_point robot_received;
+    std::chrono::steady_clock::time_point lidar_received;
+    quint64 generation = 0;
+    bool has_odometry = false;
 };
 
 struct LidarFrame {
@@ -34,6 +47,7 @@ struct LidarFrame {
 Q_DECLARE_METATYPE(TKobukiData)
 Q_DECLARE_METATYPE(NavigationSettings)
 Q_DECLARE_METATYPE(LidarFrame)
+Q_DECLARE_METATYPE(NavigationSnapshot)
 
 // Owns all navigation state on one QThread. Hardware callbacks only enqueue data.
 class NavigationWorker : public QObject {
@@ -44,8 +58,8 @@ public:
 public slots:
     void start();
     void configure(const NavigationSettings& settings);
-    void processRobot(const TKobukiData& data);
-    void processLidar(const LaserMeasurement& data);
+    void processRobot(const TKobukiData& data, qint64 received_ns = 0);
+    void processLidar(const LaserMeasurement& data, qint64 received_ns = 0);
     void clearMap();
 
 signals:
@@ -54,6 +68,7 @@ signals:
     void statusUpdated(const QString& text);
     void displayReset();
     void mapCleared();
+    void snapshotReady(const NavigationSnapshot& snapshot);
 
 private slots:
     void processPendingScans();
@@ -75,4 +90,5 @@ private:
     double last_published_time_ = -1e100;
     unsigned dropped_scans_ = 0;
     double robot_interval_ = 0.0;
+    NavigationSnapshot snapshot_;
 };

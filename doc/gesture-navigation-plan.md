@@ -44,8 +44,9 @@ Gestures -> Velocity intent -> Reference path -> Local trajectory search
   timestamped inputs; UI reads display snapshots and submits settings or intent.
 - All command sources pass through the same pipeline. UI painting never runs control.
 - Use meters, radians, seconds, and explicit `odom`, `base`, and `laser` frames.
-- Planning starts at 10–20 Hz; tracking and final checking at 40 Hz with measured dt.
-  Mapping follows accepted lidar data. Rates remain provisional until profiled.
+- Live planning uses a separate worker with one outstanding request and a maximum
+  request rate of 5 Hz; tracking/final checking run at measured telemetry rate
+  (about 33 Hz on the current setup). Mapping follows accepted lidar scans.
 
 ## Algorithm baseline
 
@@ -58,7 +59,7 @@ Gestures -> Velocity intent -> Reference path -> Local trajectory search
 | Costmap | Fixed hard inflation plus exponential soft inflation from obstacle distances | Inflation does not change with vehicle speed |
 | Planner | Selected bounded beam search over differential-drive velocity sequences | Reject inadmissible transitions; preserve forward motion and user intent |
 | Speed selection | Search feasible speeds subject to acceleration and braking | Apply the cost threshold at each predicted speed, including deceleration |
-| Tracker | Demo baseline: timed velocity feedforward plus pose-error feedback | Along-track, lateral, and heading corrections; validate on hardware before adoption |
+| Tracker | Timed velocity feedforward plus pose-error feedback | Implemented for live assistance; calibrate on hardware |
 | Final check | Simulate outgoing command and braking against newest map | Accounts for tracker corrections and command limiting |
 
 Distance fields use a dependency-free, separable exact Euclidean grid transform.
@@ -77,7 +78,9 @@ remain selectable. The user reported successful live deskewing. Sensor mounting
 and wheel calibration remain explicit settings. A rolling occupancy mapper is now
 implemented and connected to corrected scans on the navigation worker; the user
 verified its live behavior. Fixed costmap inflation is now implemented and connected
-to map updates; visual validation is pending. Robot trajectory planning remains pending.
+to map updates and visually verified by the user. C++ trajectory planning, tracking,
+and final command checks are now integrated behind **Assisted control**; live assisted
+validation is pending. Default mode remains manual/gesture with planner preview.
 
 Mapping defaults: 10 m square, 5 cm cells, five-second observation lifetime.
 Use clipped Bresenham rays and bounded log-odds evidence (-0.4 free, +0.85 hit,
@@ -92,8 +95,18 @@ hard radius, and decay 3 per meter. Unknown space and map edges receive footprin
 protection; soft costs come from occupied cells. Geometry is independent of speed.
 The Qt view exposes inflation visibility and settings. A manual UI joystick provides
 normalized translation/yaw input through existing motion limits and requests zero
-on release or focus loss. Joystick and costmap visualization await user testing;
-costmap constraints do not yet filter robot commands.
+on release or focus loss. The user verified joystick and costmap visualization.
+When assistance is enabled, costmap constraints filter planned and outgoing motion.
+
+Live planner defaults: five-second horizon, 50-state beam, 500 ms search budget,
+0.75 s plan validity, and 0.1 s command latency allowance. Use immutable snapshots
+and a separate planning thread so search does not block odometry/control. Reject
+old generations, stale odometry (>150 ms), stale lidar (>500 ms), and incompatible
+intent. Joystick/gesture freshness is 250 ms. Braking fallback can relax soft cost
+but not hard geometry; failure to verify braking requests zero with an explicit status.
+A GUI-loop host watchdog requests zero on missing telemetry; device watchdog and
+braking calibration remain hardware requirements. See the navigation README for
+the visual test procedure and debug performance limits.
 
 ## Collision and intent policy
 
@@ -227,16 +240,20 @@ score terms, but side commitment and previous-plan hysteresis are not yet enforc
 
 ## Interfaces
 
-Plain data: `Pose2D`, `RobotState`, `MotionIntent`, `RawScan`, `DeskewedScan`,
+Plain data: `Pose2D`, `RobotState`, `RawScan`, `DeskewedScan`,
 `OccupancyGrid`, `Costmap`, `Trajectory`, and `VelocityCommand`.
 
 ```cpp
 bool PoseHistory::poseAt(double time, Pose2D& pose) const;
 DeskewStatus ScanDeskewer::deskew(const RawScan&, const PoseHistory&, DeskewedScan&) const;
-void LocalMapper::integrate(const DeskewedScan&);
-PlanResult LocalPlanner::plan(const RobotState&, const MotionIntent&, const Costmap&);
-VelocityCommand TrajectoryTracker::update(const RobotState&, const Trajectory&, double now);
-SafetyResult SafetyChecker::check(const RobotState&, const VelocityCommand&, const Costmap&);
+bool LocalMapper::integrate(const DeskewedScan&, const Pose2D& center);
+Costmap CostmapBuilder::build(const OccupancyGrid&) const;
+PlanResult TrajectoryPlanner::plan(const RobotState&, const VelocityCommand& intent,
+    const MotionLimits&, const Costmap&, double preferred_turn) const;
+bool trackTrajectory(const RobotState&, const Trajectory&, const VelocityCommand& intent,
+    const MotionLimits&, double dt, VelocityCommand& target);
+bool safeCommand(const RobotState&, const VelocityCommand&, const Costmap&,
+    const MotionLimits&, const PlannerConfig&, double reaction_time, bool hard_only);
 ```
 
 Plans carry creation time, expiry, and map version. Results distinguish valid,
@@ -263,12 +280,12 @@ command after acceleration limiting against both admissibility and physical coll
 6. **Tuning:** visualize raw / deskewed scans, occupancy, clearance, reference motion,
    selected trajectory, rejected candidates, and stop reasons before raising speed.
 
-## Decisions to discuss before implementation
+## Remaining calibration and validation
 
 1. **Assistance continuity:** define side commitment, hysteresis, and when explicit
    human steering should override the chosen avoidance side.
-2. **Production planner limits:** profile the C++ beam search, select horizon/rates,
-   add an execution budget, and calibrate speed preservation versus wider-path costs.
+2. **Production planner limits:** profile release builds and tune horizon/beam/budget
+   and speed preservation versus wider-path costs. Debug wall search is about 320 ms.
 3. **Tracker calibration:** verify feedback gains, reversal and in-place rotation,
    actuator response, and conservative braking capability on the actual robot.
 4. **Footprint:** enclosing circle (proposed) versus polygon if corridor access demands it.

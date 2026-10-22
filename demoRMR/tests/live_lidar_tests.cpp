@@ -1,6 +1,7 @@
 #include "lidar_view.h"
 #include "navigation_worker.h"
 #include "velocity_joystick.h"
+#include "planning_worker.h"
 
 #include <QApplication>
 #include <QImage>
@@ -201,6 +202,65 @@ void testJoystick()
     QApplication::sendEvent(&joystick, &deactivate);
     check(forward == 0 && turn == 0, "Window deactivation requests stop");
 }
+
+void testPlanningWorkerAndPaths()
+{
+    navigation::OccupancyGrid map;
+    map.width = 100;
+    map.height = 100;
+    map.resolution = 0.1;
+    map.origin_x = -5;
+    map.origin_y = -5;
+    map.cells.assign(10000, navigation::CellState::Free);
+    PlanningRequest request;
+    request.snapshot.has_odometry = true;
+    request.snapshot.generation = 7;
+    request.snapshot.costmap = std::make_shared<const navigation::Costmap>(navigation::CostmapBuilder().build(map));
+    request.intent.linear = 0.5;
+    request.config.horizon = 1;
+    request.config.beam_width = 5;
+    request.config.time_budget_ms = 2000;
+    request.control_epoch = 42;
+    PlanningWorker worker;
+    PlanningResult result;
+    int results = 0;
+    QObject::connect(&worker, &PlanningWorker::planReady, [&](const PlanningResult& value) { result = value; ++results; });
+    worker.makePlan(request);
+    check(results == 1 && result.plan.status == navigation::PlanStatus::Valid, "Planner worker returns feasible path");
+    check(result.control_epoch == 42 && result.map_generation == 7, "Planner preserves invalidation metadata");
+    request.snapshot.costmap.reset();
+    worker.makePlan(request);
+    check(results == 2 && result.plan.trajectory.states.empty(), "Missing map returns no executable trajectory");
+
+    LidarView view;
+    view.resize(600, 450);
+    navigation::RobotState first;
+    first.pose.x = 1;
+    first.pose.y = 1.5;
+    navigation::RobotState second = first;
+    second.pose.x = 2;
+    second.timestamp = 1;
+    result.plan.trajectory.states = {first, second};
+    result.plan.milliseconds = 0;
+    view.setPlan(result);
+    check(hasColor(render(view), QColor(80, 255, 180), QPoint(244, 169)), "Replanned trajectory overlay");
+    view.setPathsVisible(false);
+    check(!hasColor(render(view), QColor(80, 255, 180), QPoint(244, 169)), "Path visibility toggle");
+
+    NavigationWorker navigation_worker;
+    NavigationSnapshot snapshot;
+    QObject::connect(&navigation_worker, &NavigationWorker::snapshotReady,
+        [&](const NavigationSnapshot& value) { snapshot = value; });
+    navigation_worker.configure(NavigationSettings());
+    check(snapshot.generation == 1 && !snapshot.costmap && !snapshot.has_odometry, "Config resets navigation snapshot");
+    TKobukiData data = {};
+    data.synctimestamp = 1000000;
+    navigation_worker.processRobot(data);
+    check(snapshot.has_odometry && snapshot.generation == 1, "Odometry snapshot becomes available");
+    navigation_worker.clearMap();
+    check(snapshot.generation == 2 && snapshot.has_odometry && !snapshot.costmap,
+          "Map reset invalidates planning generation while retaining odometry");
+}
 }
 
 int main(int argc, char** argv)
@@ -212,6 +272,7 @@ int main(int argc, char** argv)
         testLiveAdapter();
         testMapRendering();
         testJoystick();
+        testPlanningWorkerAndPaths();
         std::cout << "Raw and deskewed rendering, pending scan, and timing diagnostics checks passed.\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

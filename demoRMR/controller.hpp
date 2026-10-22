@@ -12,6 +12,7 @@ public:
     void setLinVel(double vel);
     void setAngVel(double vel);
     void update(double dt);
+    void resetVelocity(double linear, double angular);
     void init(double lin_vel_min,
               double lin_vel_max,
               double ang_vel_min,

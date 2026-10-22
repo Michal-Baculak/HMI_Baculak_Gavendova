@@ -1,6 +1,6 @@
-# Odometry and lidar deskewing
+# Navigation layers
 
-Small C++11 layers with no Qt, OpenCV, communication, or mapping dependencies.
+Small C++11 algorithm layers with no Qt, OpenCV, or communication dependencies.
 The application feeds live robot/lidar callbacks into these layers through a dedicated
 `NavigationWorker`. Odometry updates X/Y/Rot; the lidar widget overlays independent
 raw points (blue) and deskewed points (green).
@@ -22,7 +22,7 @@ Observations age using acquisition time, including robot telemetry between scans
 The UI receives map snapshots with accepted corrected scans and fades stale frames;
 stale data never becomes evidence of free space. This is local odometry mapping,
 without scan matching or persistent SLAM. The costmap below derives traversability
-from this occupancy grid; motion planning is not connected to robot output yet.
+from this occupancy grid; optional assisted control uses the resulting costmap.
 
 Enable **Occupancy map** to see amber occupied cells, blue-gray observed free cells,
 and dark unknown space. Raw and deskewed overlays can be disabled independently.
@@ -56,7 +56,7 @@ free space is seen. The footprint radius is applied once.
 
 Enable **Costmap inflation** for red hard regions and amber soft cost. Radius,
 margin, soft extent, and decay are editable in the scrollable **Lidar settings**
-dialog. This costmap has no velocity input; the future planner applies the
+dialog. This costmap has no velocity input; the trajectory planner applies the
 speed-dependent maximum admissible cost during trajectory simulation.
 
 Visual test: disable point overlays, observe hard/soft buffers around walls, then
@@ -74,7 +74,73 @@ its normal deceleration; this is not an instantaneous emergency stop. Re-enable
 **Gesture control** to hand control back to gestures.
 
 Test forward, reverse, turns, diagonal input, release outside the circle, Escape,
-and switching window focus. Collision-aware command filtering remains unimplemented.
+and switching window focus. A 50 ms heartbeat maintains held joystick input; a
+250 ms missing-heartbeat timeout cancels the request without falling back to gestures.
+
+## Live trajectory planning and assisted control
+
+The default remains manual/gesture control with **Trajectory paths** preview.
+**Assisted control** explicitly enables planned motion and final cost/braking checks.
+Disabling assistance requests a stop and returns to manual input. Releasing input
+cancels continued progress; zero translation does not introduce translation or
+autonomous spinning. Reverse is considered only when the user requests it.
+
+`TrajectoryPlanner` ports the demo beam search to the live grid. It uses 0.1 s
+simulation steps, 0.5 s velocity primitives, a five-second default horizon, and 50
+distinct states per depth. Distinctness uses position/heading/speed bins as in the
+demo; adding yaw-rate bins consumed diversity and favored stopping in the wall test.
+Default search budget is 500 ms, checked between search nodes. Timeout returns no
+partial trajectory. A weak previous-turn bias encourages continuity; clear contrary
+human steering removes that bias. It is not a full obstacle-side commitment policy.
+
+Apply `cost <= slowCost + (fastCost - slowCost) * clamp(abs(v) / 1 m/s, 0, 1)` at
+predicted actual speed, including each braking continuation. Defaults are 0.8 and
+0.15. Swept-translation padding covers travel between samples, and tolerance uses
+the greater of pre/post-step speed to avoid premature relaxation during deceleration.
+The field and footprint inflation stay fixed.
+
+The separate `PlanningWorker` receives immutable costmap/state snapshots; only one
+request is outstanding, at a maximum request rate of 5 Hz. The sensor worker keeps
+processing during search. The robot callback tracks at the actual telemetry rate
+(approximately 33 Hz with the observed 30 ms packets), using measured callback dt.
+Default assisted acceleration/braking/angular acceleration are 0.6 m/s², 0.8 m/s²,
+and 2 rad/s², capped by the existing limit sliders. These require hardware calibration.
+
+Timed feedforward plus pose-error correction produces a target. Limit it from
+measured velocity, then simulate the outgoing command for the configured latency
+allowance (default 0.1 s), state age, and control interval, followed by braking.
+Rejected tracking commands fall back to braking; braking may relax soft tolerance
+while preserving hard geometry. If even that continuation cannot be verified,
+request zero velocity and report the failure explicitly.
+
+Plans expire after 0.75 s by default and must match reset/control generations and
+compatible current intent. Odometry must be newer than 150 ms; lidar host and
+acquisition age must be within 500 ms. Capture host receive time before enqueuing,
+so a sensor-worker backlog cannot appear fresh. Settings/map resets invalidate
+snapshots and plans immediately. Missing/stale inputs request zero rather than
+reuse an expired plan. A host timer requests zero after 250 ms without robot callbacks;
+it depends on the GUI event loop. A robot-side command watchdog is still required
+for whole-process or connection failure.
+
+The debug standalone wall test took about 320 ms on this machine. Replanning in a
+debug build may therefore run slower than 5 Hz; inspect the displayed plan duration
+and adjust beam width/horizon or use a release build. This is not a real-time bound.
+No claim of unconditional collision freedom is made for unmodeled sensing/actuation.
+
+Visual test after rebuilding:
+
+1. With assistance **off**, inspect dashed cyan requested and solid mint replanned
+   paths while commanding a wall approach. Confirm the status says preview only.
+2. Enable **Assisted control**, use low-speed joystick input, and check steering
+   alongside an obstacle. Unknown space may correctly block the available path.
+3. Release the joystick, press Stop, change focus, clear the map, and test missing
+   lidar/robot data. Confirm stop/braking status and no old-plan continuation.
+4. Compare narrow-gap behavior at different requested speeds. Higher speed must
+   tolerate less soft cost while the inflation image stays unchanged.
+
+Algorithm tests cover open-space intent, wall deflection with forward motion,
+per-state/braking admissibility, timeout, rotation, release, tracking, and final
+command checks. Live assisted behavior still requires the user's visual test.
 
 ## Input contract
 
@@ -132,9 +198,9 @@ with at most five queued scans and a 250 ms host-time wait. Expired scans are dr
 The visible diagnostic label reports scan/odometry time ranges and robot intervals.
 Raw rendering does not depend on timestamp or pose coverage; stale data is marked.
 
-All layers are single-owner and have no internal locking. Serialize robot and lidar
-processing is serialized in the navigation worker; do not access shared instances concurrently
-from the existing communication callbacks.
+Algorithm instances are single-owner and have no internal locking. Robot/lidar
+integration is serialized in the navigation worker; planner search has its own
+worker. Robot command callbacks consume immutable snapshots under one control mutex.
 
 ## Example flow (normalized inputs)
 

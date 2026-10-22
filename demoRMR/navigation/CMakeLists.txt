@@ -14,6 +14,7 @@ add_library(navigation_layers STATIC
     scan_deskewer.hpp scan_deskewer.cpp
     local_mapper.hpp local_mapper.cpp
     costmap.hpp costmap.cpp
+    trajectory_planner.hpp trajectory_planner.cpp
 )
 target_include_directories(navigation_layers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(navigation_layers PUBLIC cxx_std_11)
@@ -34,4 +35,8 @@ if(NAVIGATION_BUILD_TESTS)
     target_link_libraries(costmap_tests PRIVATE navigation_layers)
     set_target_properties(costmap_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME costmap_inflation COMMAND costmap_tests)
+    add_executable(planner_tests tests/planner_tests.cpp)
+    target_link_libraries(planner_tests PRIVATE navigation_layers)
+    set_target_properties(planner_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME trajectory_planner COMMAND planner_tests)
 endif()
