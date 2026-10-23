@@ -15,6 +15,14 @@ add_executable(demoRMR
     navigation_worker.cpp
     lidar_view.h
     lidar_view.cpp
+    theme.cpp
+    theme.h
+    connectionwindow.cpp
+    connectionwindow.h
+    camerawindow.cpp
+    camerawindow.h
+    gesturecontrolview.cpp
+    gesturecontrolview.h
 )
 
 target_include_directories(demoRMR PRIVATE
