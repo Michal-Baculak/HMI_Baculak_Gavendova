@@ -70,7 +70,12 @@ void testCommonContract()
         intent.linear = 0.65;
         const ControllerResult result = controller->compute(state, intent, limits(), open, 0.03);
         check(result.plan.status == PlanStatus::Valid && result.command.linear > 0, "Interchangeable controller input/output");
-        check(result.command.linear <= 0.6 * 0.03 + 1e-9, "Reachable 30 ms output");
+        if (kind == ControllerKind::Dwa) {
+            check(result.command.linear <= 0.6 * 0.03 + 1e-9, "DWA retains its reachable velocity window");
+        } else {
+            near(result.command.linear, result.controls.front().linear, "MPPI sends the selected target, not predicted velocity");
+            near(result.command.angular, result.controls.front().angular, "MPPI target yaw contract");
+        }
         check(result.controls.size() + 1 == result.plan.trajectory.states.size(), "Logged controls cover the final prediction");
         for (size_t i = 0; i < result.controls.size(); ++i) {
             const RobotState& before = result.plan.trajectory.states[i];
@@ -166,17 +171,16 @@ void testWall()
     double deviation = 0;
     double progress = 0;
     int mean_fallbacks = 0;
+    bool stopping_for_overspeed = false;
     for (int i = 0; i < 120; ++i) {
         const ControllerResult result = controller.compute(state, intent, limits(), map, 0.1);
         mean_fallbacks += result.used_safe_sample;
         for (const RobotState& point : result.plan.trajectory.states) {
             check(admissible(point, map, policy) && canBrake(point, map, limits(), policy), "Selected mean or sample remains safe");
         }
-        VelocityCommand command = result.command;
+        VelocityCommand command = controllerSetpoint(state, intent, result, limits(), stopping_for_overspeed);
         if (!safeCommand(state, command, map, limits(), policy, 0.2)) {
-            const RobotState next = advanceMotion(state, VelocityCommand(), limits(), 0.1);
-            command.linear = next.linear_velocity;
-            command.angular = next.angular_velocity;
+            command = VelocityCommand();
             controller.reset();
         }
         state = advanceMotion(state, command, limits(), 0.1);

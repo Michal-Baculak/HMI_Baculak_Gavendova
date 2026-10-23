@@ -15,7 +15,8 @@ NavigationLog::NavigationLog()
         "_" + QString::number(QCoreApplication::applicationPid()) + ".jsonl";
     writer_ = std::thread(&NavigationLog::run, this);
     write({{"type", "session"}, {"schema", 1}, {"utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-        {"units", "meters, seconds, radians; odom frame; positive yaw CCW"}});
+        {"units", "meters, seconds, radians; odom frame; positive yaw CCW"},
+        {"command_semantics", "velocity_setpoint; predicted velocities are never sent as commands"}});
     qInfo() << "Navigation debug log:" << path_;
 }
 

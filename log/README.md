@@ -44,6 +44,9 @@ resets/configuration changes. Commands carry their originating `plan_id`; zero
 means manual, watchdog, shutdown, or another command without a computed plan.
 These are outgoing API setpoints, not acknowledgements that the robot applied them
 or packet-quantized wheel velocities. Odometry supplies the measured response.
+New sessions mark `command_semantics` as `velocity_setpoint`: MPPI's command is
+the first selected sequence target, rather than an acceleration-limited predicted
+velocity. Safety rejection and overspeed stops still override it; inspect decisions.
 
 Logs omit lidar/costmaps and sampled MPPI candidate clouds to keep the recording
 small. Recording is bounded to 512 queued records; overflow warns and drops data.

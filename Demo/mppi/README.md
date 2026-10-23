@@ -36,8 +36,10 @@ sampling derivation or a GPU implementation.
    nominal sequence plus the weighted effective perturbation.
 6. Re-simulate and safety-check that average. Feasible samples can average into an
    infeasible route between obstacles. In that case use the best checked sample.
-   With no safe sequence, brake. Execute only the first acceleration-limited
-   velocity setpoint and recompute from measured simulated state next tick.
+   With no safe sequence, brake. Execute only the first sequence target and
+   recompute from measured simulated state next tick. Acceleration limiting is
+   part of motion prediction and plant response, not a conversion of predicted
+   velocity into another outgoing target.
 
 The implementation uses time-correlated perturbations, bounded controls, manually
 scored costs and feasibility rejection. It omits the paper's full Gaussian proposal-

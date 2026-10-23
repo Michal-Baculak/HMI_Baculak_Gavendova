@@ -130,7 +130,7 @@
             if (stats.budgetHit) break;
         }
         if (!selected) return {...stopped, cloud, stats};
-        const first = selected.path[1];
+        const first = selected.sequence[0];
         return {...stopped, command: {v: first.v, w: first.w}, path: selected.path, cloud, stats, recovering,
             memory: {sequence: selected.sequence, intent: {...intent}, seed},
             comparison: {projectedPose: selected.projectedPose, requestedPose: selected.requestedPose,

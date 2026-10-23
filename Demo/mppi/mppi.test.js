@@ -18,6 +18,7 @@ const intent = {v: 0.65, w: 0};
 const wall = [{x: 5.5, y: 1.8, w: 0.35, h: 4.4}];
 const open = mppi.choose(initial, intent, [], settings);
 assert(open.command.v > 0 && open.path.length === 31);
+assert.deepEqual(open.command, open.memory.sequence[0], "Send the first sequence target, not predicted measured velocity");
 assert(open.stats.valid > 0 && open.stats.effectiveSamples >= 1);
 assert(new Set(open.memory.sequence.map(p => p.w.toFixed(6))).size > 1, "MPPI optimizes varying controls");
 assert.deepEqual(open.command, mppi.choose(initial, intent, [], settings).command, "Fixed-seed runs must repeat");

@@ -240,7 +240,6 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         status = "Assisted: stop requested, stale odometry or lidar";
         return command;
     }
-    navigation::VelocityCommand target;
     const bool released = std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6;
     const navigation::ControllerResult selected = local_controller_->compute(
         snapshot.state, intent, limits, *snapshot.costmap, dt);
@@ -269,7 +268,6 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         status = "Assisted: stop requested, sensors became stale during calculation";
         return command;
     }
-    if (!released && selected.plan.status == navigation::PlanStatus::Valid) target = selected.command;
     status = released ? "Assisted: stopping on command release" : QString::fromStdString(selected.plan.reason);
     if (now - last_control_status_ > std::chrono::milliseconds(100)) {
         PlanningResult display;
@@ -288,26 +286,25 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     // A released control requests a firmware stop. Rebuilding a small braking
     // step from measured velocity on every callback can keep requesting motion
     // while delayed odometry still reports the previous velocity.
+    command = navigation::controllerSetpoint(snapshot.state, intent, selected, limits, stopping_for_overspeed_);
     if (released) {
         local_controller_->reset();
         return navigation::VelocityCommand();
     }
-    const navigation::VelocityCommand authorized = navigation::inPlaceSteering(snapshot.state, intent, target);
-    if (authorized.angular != target.angular) local_controller_->reset();
-    target = authorized;
-    navigation::RobotState next = navigation::advanceMotion(snapshot.state, target, limits, dt);
-    command.linear = next.linear_velocity;
-    command.angular = next.angular_velocity;
+    if (stopping_for_overspeed_) {
+        local_controller_->reset();
+        status = "Assisted: stopping after overspeed; waiting for near-zero odometry";
+    } else if (command.angular != selected.command.angular) {
+        local_controller_->reset();
+    }
     const double reaction = config.command_latency + odom_age + computation_time + dt;
     const bool allowed = selected.recovering && selected.plan.status == navigation::PlanStatus::Valid ?
         navigation::safeRecoveryCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction) :
         navigation::safeCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction);
     if (!allowed) {
         local_controller_->reset();
-        next = navigation::advanceMotion(snapshot.state, navigation::VelocityCommand(), limits, dt);
-        command.linear = next.linear_velocity;
-        command.angular = next.angular_velocity;
-        status = "Assisted: braking, final cost/collision check rejected velocity command";
+        command = navigation::VelocityCommand();
+        status = "Assisted: stop requested; final cost/collision check rejected velocity setpoint";
         if (!navigation::safeCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction, true)) {
             command = navigation::VelocityCommand();
             status = snapshot.costmap->costAt(snapshot.state.pose.x, snapshot.state.pose.y) >= 1.0f ?
@@ -341,6 +338,12 @@ void robot::updateGestures(const skeleton& data)
 
 void robot::setSpeed(double forw, double rots)
 {
+    navigation::VelocityCommand requested;
+    requested.linear = forw / M_TO_MM;
+    requested.angular = rots;
+    const navigation::VelocityCommand bounded = navigation::boundedCommand(requested, motionLimits());
+    forw = bounded.linear * M_TO_MM;
+    rots = bounded.angular;
     robotCom.setVelocity(forw, rots);
     navigation_log_.write({{"type", "command"}, {"plan_id", double(command_plan_id_)},
         {"v", forw / M_TO_MM}, {"w", rots}});

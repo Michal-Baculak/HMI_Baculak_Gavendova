@@ -24,8 +24,11 @@ public:
 Inputs use odom coordinates, acquisition seconds, metres, radians, m/s and rad/s.
 `compute` proposes a velocity command and supplies requested/selected trajectories,
 pose errors, status and optional sampling diagnostics. A failed result has a zero
-command and no selected trajectory. The caller still applies acceleration limiting,
-sensor/intent freshness checks, a latency-aware final collision check, braking
+command and no selected trajectory. A command is a hardware velocity setpoint,
+not the next predicted measured velocity. MPPI returns its first sequence target;
+DWA returns its selected dynamic-window target. Acceleration remains in rollout
+prediction, not in another executor ramp anchored to measured velocity.
+The caller applies output bounds, sensor/intent freshness checks, a latency-aware final collision check, stopping
 fallback and transport. No controller may bypass those common execution checks.
 
 For direct use, only construction changes:
@@ -77,6 +80,16 @@ Releasing both axes sends a zero velocity request directly, rather than deriving
 another nonzero ramp step from delayed measured velocity. Physical stopping still
 depends on the robot's braking response.
 
+Measured linear or angular overspeed requests zero and resets controller memory.
+The stop remains active until measured translation is at most 0.02 m/s and yaw is
+at most 0.05 rad/s; merely dropping below the maximum speed does not resume control.
+Rejected or unavailable plans and failed final guards also request zero, rather
+than sending a nonzero braking step rebuilt from odometry. The final transport
+entry independently clamps finite setpoints to current limits; nonfinite values
+stop both axes. Prediction retains actual measured velocity, even above limits,
+so braking geometry is not hidden by clipping the state. Physical response and
+odometry scale still need verification against new live recordings.
+
 The shared robot output encodes velocity through `CKobuki::setVelocity`, handling
 reserved rotation radii and signed 16-bit radius limits explicitly. Packet tests
 cover low-speed yaw direction, reverse arcs, large radii and zero commands.
@@ -115,8 +128,12 @@ not part of live prediction; real response comes from measured odometry.
 `dwa_tests` remains unchanged in behavior and passes after extracting common code.
 `mppi_tests` checks browser-generated open-space commands, future poses and scores,
 seed/reset repeatability, both implementations through `LocalController`, 30 ms
-reachable output, release/reversal/rotation, hard/soft recovery, budget handling
+velocity-target output, release/reversal/rotation, hard/soft recovery, budget handling
 and closed-loop wall avoidance including safe fallback from an infeasible mean.
+`controller_execution_tests` replays the captured opposite-spin initial state with
+delayed measurements and an independent first-order plant with gain error. It
+checks bounded outputs, overspeed stops, forward/turn recovery and release for
+both controllers, rather than using the prediction model as the only test plant.
 
 Regenerate browser fixtures with:
 

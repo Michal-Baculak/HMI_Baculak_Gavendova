@@ -8,7 +8,7 @@ constexpr double controller_recovery_speed = 0.15;
 
 struct ControllerResult {
     PlanResult plan; // Reference and selected prediction; never a tracking request.
-    VelocityCommand command;
+    VelocityCommand command; // Hardware velocity setpoint, not a predicted measured velocity.
     std::vector<VelocityCommand> controls; // Targets for successive prediction intervals.
     Pose2D requested_pose;
     Pose2D projected_pose;
@@ -39,6 +39,12 @@ Trajectory requestedTrajectory(const RobotState& state, const VelocityCommand& i
 Pose2D trajectoryPoseAt(const Trajectory& path, double relative_time);
 bool validControllerInput(const RobotState& state, const VelocityCommand& intent,
     const MotionLimits& limits, const Costmap& map, double control_dt);
+VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits);
+bool motionOverspeed(const RobotState& state, const MotionLimits& limits);
+// Select the outgoing target. Prediction still starts from unmodified odometry.
+// The caller collision-checks this setpoint before sending it.
+VelocityCommand controllerSetpoint(const RobotState& state, const VelocityCommand& intent,
+    const ControllerResult& result, const MotionLimits& limits, bool& stopping_for_overspeed);
 // At a standstill/crawl, turning belongs to the human, not avoidance-side selection.
 // The caller still acceleration-limits and collision-checks this target.
 VelocityCommand inPlaceSteering(const RobotState& state, const VelocityCommand& intent, VelocityCommand target);

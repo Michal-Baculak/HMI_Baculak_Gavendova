@@ -107,6 +107,32 @@ VelocityCommand inPlaceSteering(const RobotState& state, const VelocityCommand& 
     return target;
 }
 
+VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits)
+{
+    VelocityCommand result;
+    if (!validLimits(limits) || !std::isfinite(command.linear) || !std::isfinite(command.angular)) return result;
+    result.linear = clamp(command.linear, -limits.max_reverse, limits.max_forward);
+    result.angular = clamp(command.angular, -limits.max_angular, limits.max_angular);
+    return result;
+}
+
+bool motionOverspeed(const RobotState& state, const MotionLimits& limits)
+{
+    return !std::isfinite(state.linear_velocity) || !std::isfinite(state.angular_velocity) ||
+        state.linear_velocity > limits.max_forward + 1e-6 || state.linear_velocity < -limits.max_reverse - 1e-6 ||
+        std::abs(state.angular_velocity) > limits.max_angular + 1e-6;
+}
+
+VelocityCommand controllerSetpoint(const RobotState& state, const VelocityCommand& intent,
+    const ControllerResult& result, const MotionLimits& limits, bool& stopping_for_overspeed)
+{
+    if (motionOverspeed(state, limits)) stopping_for_overspeed = true;
+    else if (std::abs(state.linear_velocity) <= 0.02 && std::abs(state.angular_velocity) <= 0.05) stopping_for_overspeed = false;
+    if (result.plan.status != PlanStatus::Valid || stopping_for_overspeed ||
+        (std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6)) return VelocityCommand();
+    return boundedCommand(inPlaceSteering(state, intent, result.command), limits);
+}
+
 bool recoveryBrake(const RobotState& state, const Costmap& map, const MotionLimits& limits,
     const PlannerConfig& policy)
 {

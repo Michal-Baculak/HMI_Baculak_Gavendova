@@ -222,9 +222,7 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
     result.position_error = std::hypot(result.projected_pose.x - result.requested_pose.x, result.projected_pose.y - result.requested_pose.y);
     result.heading_error = std::abs(angle(result.projected_pose.heading - result.requested_pose.heading));
     result.score = selected.score;
-    const RobotState next = advanceMotion(state, selected.controls.front(), limits, control_dt);
-    result.command.linear = next.linear_velocity;
-    result.command.angular = next.angular_velocity;
+    result.command = boundedCommand(selected.controls.front(), limits);
     if (released) result.command = VelocityCommand();
     else {
         previous_ = selected.controls;

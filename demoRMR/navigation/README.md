@@ -144,11 +144,13 @@ only while assistance is off; preview results are never executable control input
 Default acceleration/braking/angular acceleration remain 0.6 m/s², 0.8 m/s²,
 and 2 rad/s², capped by the existing sliders and requiring calibration.
 
-The selected velocity is limited from measured velocity, then the final outgoing
-command is checked over latency allowance (0.1 s), state age, computation time and
-control interval, followed by braking. Rejected commands fall back to braking; braking may relax soft tolerance
-while preserving hard geometry. If even that continuation cannot be verified,
-request zero velocity and report the failure explicitly.
+The selected target is a hardware velocity setpoint. It is bounded and checked
+over latency allowance (0.1 s), state age, computation time and control interval,
+followed by modeled braking. The executor does not convert predicted measured
+velocity back into a command. Rejected commands request zero directly. Measured
+overspeed holds a zero request until near-zero odometry, then allows fresh planning.
+The transport independently bounds outgoing setpoints. Measured state is never
+clipped to hide overspeed. See CONTROLLERS.md for the shared execution contract.
 
 No executable plans are cached or reused. Preview results must match reset/control
 generations. Odometry must be newer than 150 ms; lidar host and
