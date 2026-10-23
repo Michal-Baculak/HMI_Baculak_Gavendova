@@ -3,6 +3,7 @@
 #include "errno.h"
 #include <cstddef>
 #include <iostream>
+#include <cmath>
 
 
 
@@ -47,6 +48,7 @@ std::vector<unsigned char> CKobuki::setTranslationSpeed(int mmpersec)
 
 std::vector<unsigned char> CKobuki::setRotationSpeed(double radpersec)
 {
+    if (!std::isfinite(radpersec) || std::abs(radpersec * 115.0) > 32767) return setTranslationSpeed(0);
     int speedvalue = (int)(radpersec * 230.0f / 2.0f);
     unsigned char message[14] = { 0xaa,0x55,0x0A,0x0c,0x02,0xf0,0x00,0x01,0x04,static_cast<unsigned char>(speedvalue % 256),static_cast<unsigned char>(speedvalue >>8),0x01,0x00,  0x00 };
     message[13] = message[2] ^ message[3] ^ message[4] ^ message[5] ^ message[6] ^ message[7] ^ message[8] ^ message[9] ^ message[10] ^ message[11] ^ message[12];
@@ -62,11 +64,17 @@ std::vector<unsigned char> CKobuki::setArcSpeed(int mmpersec, int radius)
         return setTranslationSpeed(mmpersec);
 
     }
+    // +/-1 are reserved rotation radii, not ordinary arcs. Preserve yaw sign,
+    // including reverse motion, by using the explicit rotation encoding.
+    if (radius == 1 || radius == -1) return setRotationSpeed(static_cast<double>(mmpersec) / radius);
+    if (radius < -32767 || radius > 32767) return setTranslationSpeed(mmpersec);
     //viac o prikaze a jeho tvorbe si mozete precitat napriklad tu
     //http://yujinrobot.github.io/kobuki/enAppendixProtocolSpecification.html
     //alebo tu
     //https://bit.ly/2MWSbcx
-    int speedvalue = mmpersec * ((radius + (radius > 0 ? 230 : -230) / 2.0)) / radius;
+    const double wheel_speed = mmpersec * (1.0 + 115.0 / std::abs(static_cast<double>(radius)));
+    if (std::abs(wheel_speed) > 32767) return setTranslationSpeed(0);
+    int speedvalue = static_cast<int>(wheel_speed);
     unsigned char message[14] = { 0xaa,0x55,0x0A,0x0c,0x02,0xf0,0x00,0x01,0x04,static_cast<unsigned char>(speedvalue % 256),static_cast<unsigned char>(speedvalue >>8),static_cast<unsigned char>(radius % 256),static_cast<unsigned char>(radius >>8),  0x00 };
     message[13] = message[2] ^ message[3] ^ message[4] ^ message[5] ^ message[6] ^ message[7] ^ message[8] ^ message[9] ^ message[10] ^ message[11] ^ message[12];
     uint32_t pocet;
@@ -85,6 +93,18 @@ std::vector<unsigned char> CKobuki::setSound(int noteinHz, int duration)
     uint32_t pocet;
 std::vector<unsigned char> vystup(message,message+sizeof(message)/sizeof(message[0]));
     return vystup;
+}
+
+std::vector<unsigned char> CKobuki::setVelocity(double mmpersec, double radpersec)
+{
+    if (!std::isfinite(mmpersec) || !std::isfinite(radpersec) || std::abs(mmpersec) > 32767) return setTranslationSpeed(0);
+    const int speed = static_cast<int>(std::lround(mmpersec));
+    if (speed == 0) return setRotationSpeed(radpersec);
+    if (std::abs(radpersec) < 1e-6) return setTranslationSpeed(speed);
+    const double radius = mmpersec / radpersec;
+    if (std::abs(radius) < 2.0) return setRotationSpeed(radpersec);
+    if (std::abs(radius) > 32767) return setTranslationSpeed(speed);
+    return setArcSpeed(speed, static_cast<int>(std::lround(radius)));
 }
 
 

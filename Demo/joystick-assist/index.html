@@ -9,7 +9,7 @@
 <canvas id="stick" width="240" height="240" aria-label="Drag joystick: up for forward, left for positive angular velocity"></canvas>
 <small>Up: forward. Left: turn left. Release, Escape, or leaving this window releases the command. Click the map to place; shift-click to aim (resets motion).</small>
 <label><span>Steering assistance</span><input id="assist" type="checkbox" checked></label>
-<label>Method<select id="method"><option value="vfh">VFH+ (simplified)</option><option value="gap">Follow the Gap</option><option value="dwa">Dynamic Window</option><option value="beam">Trajectory search</option></select></label>
+<label>Method<select id="method"><option value="vfh">VFH+ (simplified)</option><option value="gap">Follow the Gap</option><option value="dwa">Dynamic Window</option><option value="mppi">MPPI (simplified)</option><option value="beam">Trajectory search</option></select></label>
 <small id="methodInfo"></small>
 <button id="reset">Reset pose</button><button id="stop">Stop</button>
 <label>Scene<select id="scene"><option value="wall">Wall</option><option value="blocks">Blocks</option><option value="door">Doorway</option></select></label>
@@ -23,7 +23,25 @@
 <label>VFH low threshold<input id="histLow" type="number" min="0.001" max="0.2" step="0.001" value="0.02"></label>
 <label>VFH high threshold<input id="histHigh" type="number" min="0.001" max="0.3" step="0.001" value="0.04"></label>
 <small>Reactive methods run every 0.1 s and bypass the path tracker. Ring: blocked sectors red, open sectors green; yellow arrow: selected direction. Motor response and costmap apply to every method.</small>
-</details><details open><summary>DWA settings</summary>
+</details><details id="mppiSettings" open><summary>MPPI settings</summary>
+<label>Prediction horizon · s<input id="mppiHorizon" type="number" min="1" max="5" step="0.1" value="3"></label>
+<label>Pose lookahead · s<input id="mppiLookahead" type="number" min="0.1" max="5" step="0.1" value="2"></label>
+<label>Rollouts / iteration<input id="mppiSamples" type="number" min="32" max="1024" step="1" value="256"></label>
+<label>Iterations<input id="mppiIterations" type="number" min="1" max="4" step="1" value="2"></label>
+<label>Temperature<input id="mppiTemperature" type="number" min="0.01" max="10" step="0.01" value="0.15"></label>
+<label>Linear noise · m/s<input id="mppiNoiseV" type="number" min="0.01" max="1" step="0.01" value="0.25"></label>
+<label>Angular noise · rad/s<input id="mppiNoiseW" type="number" min="0.05" max="2" step="0.05" value="0.9"></label>
+<label>Yaw limit · rad/s<input id="mppiMaxTurn" type="number" min="0.1" max="1.5" step="0.1" value="1.5"></label>
+<label>Compute budget · ms<input id="mppiBudget" type="number" min="5" max="100" step="1" value="40"></label>
+<label>Random seed<input id="mppiSeed" type="number" min="1" max="2147483647" step="1" value="7"></label>
+<label>Position weight<input id="mppiPositionWeight" type="number" min="0" max="100" step="0.1" value="4"></label>
+<label>Heading weight<input id="mppiHeadingWeight" type="number" min="0" max="100" step="0.05" value="0.35"></label>
+<label>Speed weight<input id="mppiSpeedWeight" type="number" min="0" max="100" step="0.1" value="8"></label>
+<label>Costmap weight<input id="mppiCostWeight" type="number" min="0" max="100" step="0.1" value="0"></label>
+<label>Smoothing weight<input id="mppiSmoothWeight" type="number" min="0" max="100" step="0.05" value="0.2"></label>
+<label>Show sampled paths<input id="showSamples" type="checkbox" checked></label>
+<small>MPPI samples changing velocity sequences. Low temperature favors the best few; more noise explores stronger maneuvers. Faint gray/red paths are feasible/rejected samples. Green is the checked output. The budget limits sampling; mandatory safety checks may exceed it. This CPU demo can pause browser playback while computing.</small>
+</details><details id="dwaSettings" open><summary>DWA settings</summary>
 <label>Pose lookahead · s<input id="dwaLookahead" type="number" min="0.1" max="3" step="0.05" value="1"></label>
 <label>Position error weight<input id="dwaPositionWeight" type="number" min="0" max="100" step="0.1" value="4"></label>
 <label>Heading error weight<input id="dwaHeadingWeight" type="number" min="0" max="100" step="0.05" value="0.35"></label>
@@ -34,7 +52,7 @@
 <label>Linear samples<input id="dwaLinearSamples" type="number" min="3" max="15" step="1" value="5"></label>
 <label>Angular samples<input id="dwaAngularSamples" type="number" min="3" max="31" step="1" value="13"></label>
 <label>Yaw limit · rad/s<input id="dwaMaxTurn" type="number" min="0.1" max="1.5" step="0.1" value="1.5"></label>
-<small>Pose lookahead must fit within the reactive rollout horizon. Position and heading errors compare green with blue at this same future time. Raise their weights or the turn-command weight to favor your requested motion. Set a weight to zero to disable that score term. Safety checks always apply. More samples cost more computation.</small>
+<small>Pose lookahead must fit within the reactive rollout horizon. Blue applies your requested velocities immediately; green respects acceleration limits. Position and heading errors compare them at the same future time. Raise their weights or the turn-command weight to favor your requested motion. Set a weight to zero to disable that score term. Safety checks always apply. More samples cost more computation.</small>
 </details><details><summary>Trajectory tracker and timing (search only)</summary>
 <label>Along-track gain<input id="along" type="number" min="0" max="4" step="0.1" value="0.8"></label>
 <label>Heading gain<input id="headingGain" type="number" min="0" max="6" step="0.1" value="1.5"></label>
@@ -53,7 +71,7 @@
 </details><p id="settingsError" role="alert"></p><button id="export">Export tuning</button><textarea id="config" readonly aria-label="Exported tuning JSON" hidden></textarea>
 </aside><div class="view"><canvas id="map" width="1080" height="720"></canvas>
 <div class="legend"><span style="color:#69bbff">Blue: requested</span><span style="color:#68e6ba">Green: safe plan</span><span style="color:#dc9cff">Purple: actual trail</span><span style="color:#fff">White: time target</span></div>
-<small>DWA pose comparison: blue and green circles mark the requested and selected poses at the configured lookahead; the white connector shows their position error.</small>
-<p id="status" role="status"></p><p id="dwaMetrics" style="white-space:pre-line"></p><small id="engine"></small><small>Red: hard inflation; amber: soft cost; dotted amber: current speed cost limit. Assistance off bypasses planning and the soft-cost guard; hard collision checks still stop the simulated robot. A blocked step freezes the model and is reported explicitly. Static known map, circular robot, no sensor noise. This demo tunes behavior; it does not change robot settings.</small>
+<small>DWA/MPPI pose comparison: blue and green circles mark requested and selected poses at the configured lookahead; the white connector shows position error.</small>
+<p id="status" role="status"></p><p id="dwaMetrics" style="white-space:pre-line"></p><p id="mppiMetrics" style="white-space:pre-line"></p><small id="engine"></small><small>Red: hard inflation; amber: soft cost; dotted amber: current speed cost limit. Assistance off bypasses planning and the soft-cost guard; hard collision checks still stop the simulated robot. A blocked step freezes the model and is reported explicitly. Static known map, circular robot, no sensor noise. This demo tunes behavior; it does not change robot settings.</small>
 </div></div></main>
-<script src="../shared/planner.js"></script><script src="../shared/view.js"></script><script src="../trajectory-simulation/simulation.js"></script><script src="control.js"></script><script src="reactive.js"></script><script src="demo.js"></script></html>
+<script src="../shared/planner.js"></script><script src="../shared/view.js"></script><script src="../trajectory-simulation/simulation.js"></script><script src="control.js"></script><script src="reactive.js"></script><script src="../mppi/mppi.js"></script><script src="demo.js"></script></html>

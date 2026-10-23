@@ -43,6 +43,7 @@ const sandbox = {
     Navigation: require("../shared/planner.js"), Simulation: require("../trajectory-simulation/simulation.js"),
     AssistControl: require("./control.js"), performance, Worker: FakeWorker,
     Reactive: require("./reactive.js"), URLSearchParams,
+    MPPI: require("../mppi/mppi.js"),
     setInterval: fn => { interval = fn; }, setTimeout: fn => queued.push(fn),
     window: {location: {search: ""}, addEventListener: (name, fn) => { windowEvents[name] = fn; }},
     document: {getElementById: id => elements[id], querySelectorAll: () => numbers,
@@ -83,19 +84,32 @@ for (let i = 0; i < 12; i++) interval();
 assert(vm.runInContext("plan === null && command.v === 0", sandbox));
 elements.reset.onclick();
 assert(vm.runInContext("state.x === 2 && state.v === 0 && intent.v === 0", sandbox));
-for (const method of ["vfh", "gap", "dwa"]) {
+for (const method of ["vfh", "gap", "dwa", "mppi"]) {
     elements.method.value = method;
     elements.method.onchange();
     elements.stick.onpointerdown({pointerId: 3, clientX: 120, clientY: 32});
     interval();
     assert(vm.runInContext("reactive && command.v > 0 && plan === null", sandbox), method);
-    assert.match(elements.methodInfo.textContent, /Direct reactive/);
+    assert.match(elements.methodInfo.textContent, method === "mppi" ? /MPPI optimizes/ : /Direct reactive/);
     if (method === "dwa") assert.match(elements.dwaMetrics.textContent, /pose error at \+1.00 s/);
+    if (method === "mppi") {
+        assert.match(elements.mppiMetrics.textContent, /feasible samples/);
+        assert.equal(elements.mppiSettings.hidden, false);
+    }
     elements.stick.listeners.pointerup({pointerId: 3});
     interval();
     assert(vm.runInContext("command.v === 0 && command.w === 0", sandbox));
     elements.reset.onclick();
 }
+elements.method.value = "dwa";
+elements.reset.onclick();
+vm.runInContext("state = {x: 5.15, y: 4, heading: 0, v: 0, w: 0}", sandbox);
+elements.stick.onpointerdown({pointerId: 4, clientX: 120, clientY: 208});
+interval();
+assert(vm.runInContext("reactive.recovering && command.v < 0 && state.x < 5.15", sandbox),
+    "Execution guard must let soft-cost recovery move away");
+elements.stick.listeners.pointerup({pointerId: 4});
+elements.reset.onclick();
 elements.dwaLookahead.value = "2";
 elements.dwaLookahead.onchange();
 assert.match(elements.settingsError.textContent, /must not exceed/);

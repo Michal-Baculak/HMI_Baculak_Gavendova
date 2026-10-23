@@ -20,6 +20,14 @@ and obstacles observable by the lidar; it is not an unconditional safety guarant
 
 ## Architecture
 
+Live DWA and simplified MPPI implement the same `LocalController` interface
+(`compute`, `reset`, `maxAngular`) and return `ControllerResult`. DWA remains the
+default; the navigation settings select either algorithm without changing the
+common input, sensing, final safety check or output pipeline. MPPI's nominal
+control sequence is persistent and reset on discontinuities. Construction is
+centralized in one explicit switch. See
+[controller design](../demoRMR/navigation/CONTROLLERS.md).
+
 ```text
 Encoders + gyro -> Odometry / pose history ---------+
                                                    v
@@ -130,8 +138,9 @@ the visual test procedure and debug performance limits.
   `abs(v) * latency + v*v / (2 * braking_deceleration)`.
 - Simulate acceleration, latency, and braking conservatively; collision sampling must
   bound swept-footprint motion between samples, including rotation if using a polygon.
-- Integrate user velocities from the current robot pose over a short horizon,
-  respecting acceleration limits. Regenerate the reference from current intent;
+- Integrate requested velocities immediately from the current robot pose over a
+  short horizon as an ideal constant-velocity arc, without acceleration limits.
+  Apply dynamic limits only to DWA candidates and execution. Regenerate the reference from current intent;
   do not accumulate drift toward a previous assisted trajectory.
 - Sample velocity pairs in the acceleration-limited dynamic window; roll each pair
   forward and reject any transition exceeding the speed-dependent cost threshold.
@@ -140,6 +149,10 @@ the visual test procedure and debug performance limits.
 - Include requested motion, slower alternatives, and braking. Validate braking
   continuations too. If new observations invalidate the current tolerance, prioritize
   physically collision-free braking; do not assume instantaneous speed reduction.
+- If the current state already violates only the soft policy, allow requested
+  recovery up to 0.15 m/s with non-increasing soft cost and hard-safe rollout/braking.
+  Apply the same rule in final execution checking; resume normal thresholds once
+  admissible. Hard inflation, unknown space and map boundaries are never relaxed.
 - Do not request reverse unless the user requests it. Local obstacle avoidance may
   change heading substantially; global destination seeking is outside scope. No valid path means
   braking / stopped status, not reuse of an expired plan.

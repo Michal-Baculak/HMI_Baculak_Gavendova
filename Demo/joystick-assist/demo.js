@@ -35,7 +35,7 @@ let pointer = null;
 let reactive = null;
 let reactiveMemory = {};
 const requestedMethod = new URLSearchParams(window.location.search).get("method");
-if (["vfh", "gap", "dwa", "beam"].includes(requestedMethod)) $("method").value = requestedMethod;
+if (["vfh", "gap", "dwa", "mppi", "beam"].includes(requestedMethod)) $("method").value = requestedMethod;
 
 function invalidate() {
     epoch++;
@@ -65,6 +65,10 @@ function readSettings() {
     }
     if (next.dwaLookahead > next.reactiveHorizon) {
         message = "DWA pose lookahead must not exceed the reactive rollout horizon";
+        return false;
+    }
+    if (next.mppiLookahead > next.mppiHorizon) {
+        message = "MPPI pose lookahead must not exceed its prediction horizon";
         return false;
     }
     settings = next;
@@ -144,7 +148,8 @@ function tick() {
     reactive = null;
     if ($("assist").checked && $("method").value !== "beam") {
         const started = performance.now();
-        reactive = Reactive.choose($("method").value, state, intent, obstacles, settings, reactiveMemory);
+        reactive = $("method").value === "mppi" ? MPPI.choose(state, intent, obstacles, settings, reactiveMemory) :
+            Reactive.choose($("method").value, state, intent, obstacles, settings, reactiveMemory);
         elapsed = performance.now() - started;
         reactiveMemory = reactive.memory;
         command = reactive.command;
@@ -165,8 +170,10 @@ function tick() {
 
     let next = Simulation.plant(state, command, settings.response);
     const padding = Math.max(Math.abs(state.v), Math.abs(next.v)) * 0.1;
-    if ($("assist").checked && (!Navigation.admissible(next, obstacles, settings, padding) ||
-        !Navigation.canBrake(next, obstacles, settings))) {
+    const allowed = reactive && reactive.recovering ?
+        Reactive.recoveryStep(state, next, obstacles, settings) && Reactive.recoveryBrake(next, obstacles, settings) :
+        Navigation.admissible(next, obstacles, settings, padding) && Navigation.canBrake(next, obstacles, settings);
+    if ($("assist").checked && !allowed) {
         command = {v: 0, w: 0};
         next = Navigation.advance(state, 0, 0);
         message = "Safety guard: braking (soft-cost or stopping-distance limit)";
@@ -175,7 +182,7 @@ function tick() {
     const hardPadding = Math.max(Math.abs(state.v), Math.abs(next.v)) * 0.1;
     if (Navigation.clearance(next.x, next.y, obstacles) <= settings.radius + settings.margin + hardPadding) {
         next = {...state, v: 0, w: 0};
-        message = "BLOCKED: step rejected at hard boundary; reset or steer away";
+        message = "BLOCKED: step rejected at hard boundary; check footprint or reset pose";
     }
     state = next;
     time += 0.1;
@@ -195,15 +202,24 @@ function render() {
     context.drawImage(background, 0, 0);
     view.drawPath(trail, "#dc9cff", false, false);
     const referenceStart = reactive && reactive.path.length ? reactive.path[0] : state;
-    view.drawPath(Navigation.reference(referenceStart, {...settings, speed: intent.v, turn: intent.w}), "#69bbff", true, false);
+    const reference = $("method").value === "beam" ?
+        Navigation.reference(referenceStart, {...settings, speed: intent.v, turn: intent.w}) :
+        Reactive.requestedPath(referenceStart, intent, settings.horizon);
+    view.drawPath(reference, "#69bbff", true, false);
     if (plan) {
         const index = Math.max(0, Math.floor((time - plan.request.start) / 0.1));
         view.drawPath(plan.path.slice(index), "#68e6ba", false, false);
     }
     if (reactive) {
+        if (reactive.cloud && $("showSamples").checked) {
+            context.save();
+            context.globalAlpha = 0.18;
+            for (const sample of reactive.cloud) view.drawPath(sample.path, sample.safe ? "#a9c0d2" : "#ff7777", false, false);
+            context.restore();
+        }
         view.drawPath(reactive.path, "#68e6ba", false, false);
-        if (reactive.diagnostics) {
-            const comparison = reactive.diagnostics;
+        if (reactive.diagnostics || reactive.comparison) {
+            const comparison = reactive.diagnostics || reactive.comparison;
             const requested = comparison.requestedPose;
             const projected = comparison.projectedPose;
             context.strokeStyle = "white";
@@ -251,6 +267,10 @@ function render() {
         "Trajectory search + time-indexed tracker. Planning delay controls apply." :
         "Direct reactive velocity control every 100 ms. No worker search, plan delay, or trajectory tracker.";
     $("engine").hidden = $("method").value !== "beam";
+    $("mppiSettings").hidden = $("method").value !== "mppi";
+    $("dwaSettings").hidden = $("method").value === "mppi";
+    if ($("method").value === "mppi") $("methodInfo").textContent =
+        "MPPI optimizes changing velocity sequences, shifts the previous solution, and executes the first step. CPU sampling can delay playback.";
     const comparison = reactive && reactive.diagnostics;
     $("dwaMetrics").textContent = comparison ?
         `DWA nominal pose error at +${settings.dwaLookahead.toFixed(2)} s: ${comparison.positionError.toFixed(3)} m, ` +
@@ -258,6 +278,13 @@ function render() {
         `Weighted terms: position ${comparison.terms.position.toFixed(3)}, heading ${comparison.terms.heading.toFixed(3)}, ` +
         `speed ${comparison.terms.speed.toFixed(3)}, cost ${comparison.terms.cost.toFixed(3)}, ` +
         `turn ${comparison.terms.turn.toFixed(3)}, smoothing ${comparison.terms.smooth.toFixed(3)}` : "";
+    const sampled = reactive && reactive.stats;
+    const mppiPose = reactive && reactive.comparison;
+    $("mppiMetrics").textContent = sampled ?
+        `MPPI: ${sampled.valid}/${sampled.evaluated} feasible samples | iterations ${sampled.iterations} | effective samples ${sampled.effectiveSamples.toFixed(1)}` +
+        `${sampled.budgetHit ? " | sampling budget reached" : ""}${sampled.fallback ? " | unsafe mean: best safe sample used" : ""}\n` +
+        (mppiPose ? `Pose error at +${settings.mppiLookahead.toFixed(1)} s: ${mppiPose.positionError.toFixed(3)} m, ` +
+            `${(mppiPose.headingError * 180 / Math.PI).toFixed(1)} deg | cost ${mppiPose.score.toFixed(3)}` : "No feasible output") : "";
     drawStick();
 }
 
@@ -305,6 +332,7 @@ window.addEventListener("keydown", event => { if (event.key === "Escape") releas
 $("stop").onclick = release;
 $("assist").onchange = () => { invalidate(); render(); };
 $("method").onchange = release;
+$("showSamples").onchange = render;
 $("reset").onclick = () => {
     state = {x: 2, y: 4, heading: 0, v: 0, w: 0};
     trail = [state];

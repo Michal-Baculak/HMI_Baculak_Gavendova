@@ -147,6 +147,7 @@ public:
     std::vector<unsigned char> setLed(int led1 = 0, int led2 = 0); //led1 zelena/cervena 2/1, //led2 zelena/cervena 2/1
     std::vector<unsigned char> setTranslationSpeed(int mmpersec);
     std::vector<unsigned char> setRotationSpeed(double radpersec);
+    std::vector<unsigned char> setVelocity(double mmpersec, double radpersec);
     std::vector<unsigned char> setArcSpeed(int mmpersec,int radius);
     std::vector<unsigned char> setSound(int noteinHz, int duration);
 

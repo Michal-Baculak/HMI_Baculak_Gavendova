@@ -43,7 +43,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
         navigation::ScanDeskewer deskewer(settings.deskew);
         navigation::LocalMapper mapper(settings.mapping);
         navigation::CostmapBuilder costmap_builder(settings.inflation);
-        navigation::DwaController controller(settings.dwa, settings.planner);
+        auto controller = navigation::createController(settings.controller, settings.dwa, settings.mppi, settings.planner);
         if (!navigation::validLimits(settings.motion)) throw std::invalid_argument("Invalid motion limits");
         if (settings.lidar_angle_sign != 1.0 && settings.lidar_angle_sign != -1.0) {
             emit statusUpdated("Invalid lidar angle direction");

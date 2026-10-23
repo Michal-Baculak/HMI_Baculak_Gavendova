@@ -1,0 +1,50 @@
+# Navigation debug logs
+
+Rebuild the app, enable assisted control, and select MPPI (or DWA). Logging starts
+automatically when the app starts. Each run creates `navigation_<UTC>_<PID>.jsonl`
+in this folder, independently of Qt Creator's working directory. Close the app
+normally after a run to drain the background writer. Files flush every second;
+disk failures or queue overflow produce warnings in the application output.
+
+From the workspace root:
+
+```powershell
+python -m pip install matplotlib
+python log/visualize_navigation.py
+```
+
+The newest log opens by default. Drag the slider or use left/right arrow keys to
+inspect successive live planning calls. Each view includes:
+
+- Blue: ideal human-requested arc.
+- Green: the selected final MPPI/DWA prediction, including modeled acceleration.
+- Purple: the actual target sequence used to generate that prediction.
+- Orange: outgoing velocity setpoints after executor limits and safety checks.
+- Black: odometry after that planning instant.
+- Dotted orange: ideal kinematic replay of outgoing setpoints, without motor dynamics.
+- Red: time-aligned selected-prediction versus actual position error.
+
+Only the first command of a plan is executed. Later replans change the command,
+so divergence from an older full horizon does not by itself indicate a tracking
+fault. Compare outgoing setpoints with odometry to identify response delay, and
+inspect the decision reason to identify safety overrides. The current architecture
+has a direct local velocity controller, not a separate path tracker.
+
+```powershell
+python log/visualize_navigation.py log/navigation_20261023_120000_000_1234.jsonl --plan 100
+python log/visualize_navigation.py --plan 100 --save log/plan100.png
+```
+
+Records use meters/radians/seconds in the continuous odom frame. State arrays are
+`[acquisition_time,x,y,heading,v,w]`; controls are `[v,w]`, one per path interval.
+`host_time` is monotonic host time. Odometry `received_time` and each plan's
+`state_received_time` bridge command-send times to pose acquisition deltas without
+assuming the robot and host clocks have equal origins. `generation` separates map
+resets/configuration changes. Commands carry their originating `plan_id`; zero
+means manual, watchdog, shutdown, or another command without a computed plan.
+These are outgoing API setpoints, not acknowledgements that the robot applied them
+or packet-quantized wheel velocities. Odometry supplies the measured response.
+
+Logs omit lidar/costmaps and sampled MPPI candidate clouds to keep the recording
+small. Recording is bounded to 512 queued records; overflow warns and drops data.
+No automatic file deletion is performed. Logs are ignored by Git.

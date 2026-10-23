@@ -40,9 +40,12 @@ MainWindow::MainWindow(QWidget *parent) :
     connect(&_robot, &robot::resetMapDisplay, ui->widget, &LidarView::clearMap);
     connect(&_robot, &robot::publishPlan, ui->widget, &LidarView::setPlan);
     connect(&_robot, &robot::publishPlan, this, [this](const PlanningResult& result) {
-        ui->label_planning_status->setText(QString("%1 (%2 ms), pose error %3 m / %4 deg")
+        QString text = QString("%1 (%2 ms), pose error %3 m / %4 deg")
             .arg(QString::fromStdString(result.plan.reason)).arg(result.plan.milliseconds, 0, 'f', 1)
-            .arg(result.position_error, 0, 'f', 3).arg(result.heading_error * 180.0 / PI, 0, 'f', 1));
+            .arg(result.position_error, 0, 'f', 3).arg(result.heading_error * 180.0 / PI, 0, 'f', 1);
+        if (result.evaluated_samples > 0) text += QString(" | %1/%2 feasible samples%3")
+            .arg(result.valid_samples).arg(result.evaluated_samples).arg(result.budget_hit ? " (sampling budget reached)" : "");
+        ui->label_planning_status->setText(text);
     });
     connect(&_robot, &robot::publishControlStatus, ui->label_control_status, &QLabel::setText);
     connect(&_robot, &robot::publishNavigationStatus, this, [this](const QString& text) {
@@ -261,8 +264,10 @@ void MainWindow::loadRegulatorLimits()
     ui->label_4->setText(QString("Max Speed: +%1 / -%2 m/s")
                         .arg(speedScale, 0, 'f', 2).arg(speedScale, 0, 'f', 2));
     ui->label_5->setText(QString("Max Acceleration: %1 m/s²").arg(2.0 * accelScale, 0, 'f', 2));
-    ui->label_6->setText(QString("Human yaw: %1; DWA: %2 rad/s").arg(angularSpeedScale, 0, 'f', 2)
-        .arg(navigation_settings_.dwa.max_angular * angularSpeedScale, 0, 'f', 2));
+    double assisted_yaw = navigation_settings_.dwa.max_angular;
+    if (navigation_settings_.controller == navigation::ControllerKind::Mppi) assisted_yaw = navigation_settings_.mppi.max_angular;
+    ui->label_6->setText(QString("Human yaw: %1; assist: %2 rad/s").arg(angularSpeedScale, 0, 'f', 2)
+        .arg(assisted_yaw * angularSpeedScale, 0, 'f', 2));
     ui->label_7->setText(QString("Max Angular Acceleration: %1 rad/s²")
                         .arg(5.0 * PI * angularAccelScale, 0, 'f', 2));
 }
@@ -331,6 +336,11 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* hard_margin = number("Hard inflation margin (m)", navigation_settings_.inflation.hard_margin, 0, 1, 2);
     QDoubleSpinBox* soft_inflation = number("Soft extent beyond hard inflation (m)", navigation_settings_.inflation.soft_inflation, 0, 3, 2);
     QDoubleSpinBox* cost_decay = number("Soft cost decay (1/m)", navigation_settings_.inflation.cost_decay, 0.1, 20, 1);
+    QComboBox* algorithm = new QComboBox(&dialog);
+    algorithm->addItem("DWA (default)", static_cast<int>(navigation::ControllerKind::Dwa));
+    algorithm->addItem("MPPI (simplified)", static_cast<int>(navigation::ControllerKind::Mppi));
+    algorithm->setCurrentIndex(algorithm->findData(static_cast<int>(navigation_settings_.controller)));
+    form->addRow("Assisted controller", algorithm);
     QDoubleSpinBox* horizon = number("DWA rollout horizon (s)", navigation_settings_.dwa.horizon, 0.5, 3, 1);
     QDoubleSpinBox* lookahead = number("DWA future-pose lookahead (s)", navigation_settings_.dwa.pose_lookahead, 0.1, 3, 2);
     QDoubleSpinBox* position_weight = number("DWA position error weight", navigation_settings_.dwa.position_weight, 0, 100, 2);
@@ -342,6 +352,21 @@ void MainWindow::configureNavigation()
     QDoubleSpinBox* linear_samples = number("DWA linear samples", navigation_settings_.dwa.linear_samples, 3, 15, 0);
     QDoubleSpinBox* angular_samples = number("DWA angular samples", navigation_settings_.dwa.angular_samples, 3, 31, 0);
     QDoubleSpinBox* yaw_limit = number("DWA maximum yaw rate (rad/s)", navigation_settings_.dwa.max_angular, 0.1, 1.5, 2);
+    QDoubleSpinBox* mppi_horizon = number("MPPI rollout horizon (s)", navigation_settings_.mppi.horizon, 1, 5, 1);
+    QDoubleSpinBox* mppi_lookahead = number("MPPI pose lookahead (s)", navigation_settings_.mppi.pose_lookahead, 0.1, 5, 2);
+    QDoubleSpinBox* mppi_samples = number("MPPI samples per iteration", navigation_settings_.mppi.samples, 32, 1024, 0);
+    QDoubleSpinBox* mppi_iterations = number("MPPI iterations", navigation_settings_.mppi.iterations, 1, 4, 0);
+    QDoubleSpinBox* mppi_temperature = number("MPPI temperature", navigation_settings_.mppi.temperature, 0.01, 10, 2);
+    QDoubleSpinBox* mppi_noise_v = number("MPPI linear noise (m/s)", navigation_settings_.mppi.linear_noise, 0.01, 1, 2);
+    QDoubleSpinBox* mppi_noise_w = number("MPPI angular noise (rad/s)", navigation_settings_.mppi.angular_noise, 0.05, 2, 2);
+    QDoubleSpinBox* mppi_yaw = number("MPPI maximum yaw rate (rad/s)", navigation_settings_.mppi.max_angular, 0.1, 1.5, 2);
+    QDoubleSpinBox* mppi_budget = number("MPPI sampling budget (ms)", navigation_settings_.mppi.time_budget_ms, 1, 100, 0);
+    QDoubleSpinBox* mppi_seed = number("MPPI random seed", navigation_settings_.mppi.seed, 1, 2147483647, 0);
+    QDoubleSpinBox* mppi_position = number("MPPI position weight", navigation_settings_.mppi.position_weight, 0, 100, 2);
+    QDoubleSpinBox* mppi_heading = number("MPPI heading weight", navigation_settings_.mppi.heading_weight, 0, 100, 2);
+    QDoubleSpinBox* mppi_speed = number("MPPI speed weight", navigation_settings_.mppi.speed_weight, 0, 100, 2);
+    QDoubleSpinBox* mppi_cost = number("MPPI costmap weight", navigation_settings_.mppi.cost_weight, 0, 100, 2);
+    QDoubleSpinBox* mppi_smooth = number("MPPI smoothing weight", navigation_settings_.mppi.smooth_weight, 0, 100, 2);
     QDoubleSpinBox* slow_cost = number("Maximum cost at zero speed", navigation_settings_.planner.slow_cost, 0.01, 0.99, 2);
     QDoubleSpinBox* fast_cost = number("Maximum cost at 1 m/s", navigation_settings_.planner.fast_cost, 0.01, 0.99, 2);
     QDoubleSpinBox* acceleration = number("Assisted acceleration (m/s2)", navigation_settings_.motion.acceleration, 0.1, 2, 2);
@@ -360,8 +385,9 @@ void MainWindow::configureNavigation()
         QMessageBox::warning(this, "Invalid range", "Minimum range must not exceed maximum range.");
         return;
     }
-    if (fast_cost->value() > slow_cost->value() || lookahead->value() > horizon->value()) {
-        QMessageBox::warning(this, "Invalid DWA settings",
+    if (fast_cost->value() > slow_cost->value() || lookahead->value() > horizon->value() ||
+        mppi_lookahead->value() > mppi_horizon->value()) {
+        QMessageBox::warning(this, "Invalid controller settings",
             "Fast-speed cost tolerance must not exceed slow-speed tolerance.\n"
             "Pose lookahead must not exceed the rollout horizon.");
         return;
@@ -395,6 +421,22 @@ void MainWindow::configureNavigation()
     navigation_settings_.dwa.linear_samples = static_cast<int>(linear_samples->value());
     navigation_settings_.dwa.angular_samples = static_cast<int>(angular_samples->value());
     navigation_settings_.dwa.max_angular = yaw_limit->value();
+    navigation_settings_.controller = static_cast<navigation::ControllerKind>(algorithm->currentData().toInt());
+    navigation_settings_.mppi.horizon = mppi_horizon->value();
+    navigation_settings_.mppi.pose_lookahead = mppi_lookahead->value();
+    navigation_settings_.mppi.samples = static_cast<int>(mppi_samples->value());
+    navigation_settings_.mppi.iterations = static_cast<int>(mppi_iterations->value());
+    navigation_settings_.mppi.temperature = mppi_temperature->value();
+    navigation_settings_.mppi.linear_noise = mppi_noise_v->value();
+    navigation_settings_.mppi.angular_noise = mppi_noise_w->value();
+    navigation_settings_.mppi.max_angular = mppi_yaw->value();
+    navigation_settings_.mppi.time_budget_ms = mppi_budget->value();
+    navigation_settings_.mppi.seed = static_cast<std::uint32_t>(mppi_seed->value());
+    navigation_settings_.mppi.position_weight = mppi_position->value();
+    navigation_settings_.mppi.heading_weight = mppi_heading->value();
+    navigation_settings_.mppi.speed_weight = mppi_speed->value();
+    navigation_settings_.mppi.cost_weight = mppi_cost->value();
+    navigation_settings_.mppi.smooth_weight = mppi_smooth->value();
     navigation_settings_.planner.slow_cost = slow_cost->value();
     navigation_settings_.planner.fast_cost = fast_cost->value();
     navigation_settings_.planner.command_latency = latency->value();

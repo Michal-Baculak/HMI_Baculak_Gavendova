@@ -7,7 +7,7 @@
 #include "navigation/local_mapper.hpp"
 #include "navigation/costmap.hpp"
 #include "navigation/trajectory_planner.hpp"
-#include "navigation/dwa_controller.hpp"
+#include "navigation/controller_selection.hpp"
 
 #include <QObject>
 #include <QString>
@@ -26,6 +26,8 @@ struct NavigationSettings {
     navigation::CostmapConfig inflation;
     navigation::PlannerConfig planner;
     navigation::DwaConfig dwa;
+    navigation::MppiConfig mppi;
+    navigation::ControllerKind controller = navigation::ControllerKind::Dwa;
     navigation::MotionLimits motion;
 };
 

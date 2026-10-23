@@ -10,6 +10,7 @@
 #include <QThread>
 #include "navigation_worker.h"
 #include "planning_worker.h"
+#include "navigation_log.h"
 #ifndef DISABLE_OPENCV
 
 #include "opencv2/core/utility.hpp"
@@ -77,6 +78,10 @@ void publishSkeleton(const skeleton &skeledata);
 private:
 
     Controller controller;
+    NavigationLog navigation_log_;
+    quint64 logged_plan_id_ = 0;
+    quint64 command_plan_id_ = 0;
+    double logged_odometry_time_ = -1;
     std::mutex control_mutex_;
     bool gesture_control_enabled_ = true;
     bool joystick_control_ = false;
@@ -87,6 +92,7 @@ private:
     quint64 control_epoch_ = 0;
     quint64 expected_navigation_generation_ = 0;
     NavigationSettings navigation_settings_;
+    std::unique_ptr<navigation::LocalController> local_controller_;
     NavigationSnapshot navigation_snapshot_;
     navigation::VelocityCommand last_intent_;
     std::chrono::steady_clock::time_point last_robot_received_;

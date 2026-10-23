@@ -16,10 +16,20 @@ add_library(navigation_layers STATIC
     costmap.hpp costmap.cpp
     trajectory_planner.hpp trajectory_planner.cpp
     dwa_controller.hpp dwa_controller.cpp
+    local_controller.hpp local_controller.cpp
+    mppi_controller.hpp mppi_controller.cpp
+    controller_selection.hpp controller_selection.cpp
 )
 target_include_directories(navigation_layers PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(navigation_layers PUBLIC cxx_std_11)
 set_target_properties(navigation_layers PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+
+option(NAVIGATION_BUILD_BENCHMARKS "Build standalone navigation performance measurements" OFF)
+if(NAVIGATION_BUILD_BENCHMARKS)
+    add_executable(dwa_benchmark tests/dwa_benchmark.cpp)
+    target_link_libraries(dwa_benchmark PRIVATE navigation_layers)
+    set_target_properties(dwa_benchmark PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+endif()
 
 option(NAVIGATION_BUILD_TESTS "Build navigation layer tests" ${NAVIGATION_STANDALONE})
 if(NAVIGATION_BUILD_TESTS)
@@ -44,4 +54,13 @@ if(NAVIGATION_BUILD_TESTS)
     target_link_libraries(dwa_tests PRIVATE navigation_layers)
     set_target_properties(dwa_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME dwa_controller COMMAND dwa_tests)
+    add_executable(mppi_tests tests/mppi_tests.cpp)
+    target_link_libraries(mppi_tests PRIVATE navigation_layers)
+    set_target_properties(mppi_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME mppi_controller COMMAND mppi_tests)
+    add_executable(velocity_packet_tests tests/velocity_packet_tests.cpp ../../librobot/CKobuki.cpp)
+    target_include_directories(velocity_packet_tests PRIVATE ../../librobot)
+    target_compile_features(velocity_packet_tests PRIVATE cxx_std_11)
+    set_target_properties(velocity_packet_tests PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME velocity_packets COMMAND velocity_packet_tests)
 endif()

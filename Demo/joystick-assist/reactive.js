@@ -71,7 +71,26 @@
         return {density, blocked};
     }
 
-    function rollout(state, command, obstacles, settings, headingTarget = null) {
+    function recoveryStep(current, next, obstacles, settings, dt = 0.1) {
+        const speed = Math.max(Math.abs(current.v), Math.abs(next.v));
+        const padded = {...settings, margin: settings.margin + speed * dt};
+        return nav.cost(next.x, next.y, obstacles, padded) < 1 &&
+            nav.cost(next.x, next.y, obstacles, settings) <= nav.cost(current.x, current.y, obstacles, settings) + 1e-6 &&
+            Math.abs(next.v) <= Math.max(0.15, Math.abs(current.v)) + 1e-9;
+    }
+
+    function recoveryBrake(state, obstacles, settings) {
+        let current = state;
+        for (let i = 0; i < 30; i++) {
+            const next = nav.advance(current, 0, 0);
+            if (!recoveryStep(current, next, obstacles, settings)) return false;
+            current = next;
+            if (Math.abs(current.v) < 0.001 && Math.abs(current.w) < 0.001) return true;
+        }
+        return false;
+    }
+
+    function rollout(state, command, obstacles, settings, headingTarget = null, recovering = false) {
         const path = [state];
         let current = state;
         let first = command;
@@ -85,7 +104,10 @@
             if (i === 0) first = {v: command.v, w};
             const next = nav.advance(current, command.v, w);
             const padding = Math.max(Math.abs(current.v), Math.abs(next.v)) * 0.1;
-            if (!nav.admissible(next, obstacles, settings, padding) || !nav.canBrake(next, obstacles, settings)) return null;
+            const allowed = recovering ?
+                recoveryStep(current, next, obstacles, settings) && recoveryBrake(next, obstacles, settings) :
+                nav.admissible(next, obstacles, settings, padding) && nav.canBrake(next, obstacles, settings);
+            if (!allowed) return null;
             cost += nav.cost(next.x, next.y, obstacles, settings);
             current = next;
             path.push(current);
@@ -101,6 +123,24 @@
         const b = path[index + 1];
         return {x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y),
             heading: a.heading + fraction * angle(b.heading - a.heading)};
+    }
+
+    function requestedPath(state, intent, horizon) {
+        // Human intent is an ideal constant-velocity arc, independent of measured
+        // velocity and acceleration. Only DWA candidates use the dynamic model.
+        const path = [];
+        for (let i = 0; i <= Math.round(horizon / 0.1); i++) {
+            const time = i * 0.1;
+            const heading = state.heading + intent.w * time;
+            let x = state.x + intent.v * time * Math.cos(state.heading);
+            let y = state.y + intent.v * time * Math.sin(state.heading);
+            if (Math.abs(intent.w) > 1e-9) {
+                x = state.x + intent.v / intent.w * (Math.sin(heading) - Math.sin(state.heading));
+                y = state.y + intent.v / intent.w * (Math.cos(state.heading) - Math.cos(heading));
+            }
+            path.push({x, y, heading: angle(heading), v: intent.v, w: intent.w});
+        }
+        return path;
     }
 
     function velocitySamples(low, high, count, requested, current) {
@@ -131,11 +171,18 @@
 
     function choose(method, state, intent, obstacles, settings, memory = {}) {
         const stopped = {command: {v: 0, w: 0}, path: [], memory, blocked: [], selected: null,
-            status: "No admissible reactive motion; braking"};
+            status: "No admissible reactive motion; braking", recovering: false};
+        if (method === "dwa") {
+            if (nav.cost(state.x, state.y, obstacles, settings) >= 1) {
+                return {...stopped, status: "DWA: current footprint is in hard inflation or outside map"};
+            }
+            stopped.recovering = !nav.admissible(state, obstacles, settings) || !nav.canBrake(state, obstacles, settings);
+            if (stopped.recovering && !recoveryBrake(state, obstacles, settings)) return stopped;
+        }
         if (intent.v === 0 && intent.w === 0) return {...stopped, memory: {}, status: "Command released; braking"};
         if (intent.v === 0) {
             const command = method === "dwa" ? {v: 0, w: clamp(intent.w, -settings.dwaMaxTurn, settings.dwaMaxTurn)} : intent;
-            const result = rollout(state, command, obstacles, settings);
+            const result = rollout(state, command, obstacles, settings, null, stopped.recovering);
             return result ? {...stopped, ...result, status: "Human rotation"} : stopped;
         }
         const travel = state.heading + (intent.v < 0 ? Math.PI : 0);
@@ -145,19 +192,20 @@
         let hist = {blocked: [], density: []};
         let selected = null;
         if (method === "dwa") {
-            const requestedPath = nav.reference(state, {...settings, speed: intent.v, turn: intent.w,
-                horizon: settings.reactiveHorizon});
-            const requestedPose = poseAt(requestedPath, settings.dwaLookahead);
+            const reference = requestedPath(state, intent, settings.reactiveHorizon);
+            const requestedPose = poseAt(reference, settings.dwaLookahead);
             // Velocity samples reachable in one 0.1 s control period.
-            const low = Math.max(Math.min(0, intent.v), state.v - (state.v > 0 ? 0.08 : 0.06));
-            const high = Math.min(Math.max(0, intent.v), state.v + (state.v < 0 ? 0.08 : 0.06));
+            const requestedSpeed = stopped.recovering ? clamp(intent.v, -0.15, 0.15) : intent.v;
+            const low = Math.max(Math.min(0, requestedSpeed), state.v - (state.v > 0 ? 0.08 : 0.06));
+            const high = Math.min(Math.max(0, requestedSpeed), state.v + (state.v < 0 ? 0.08 : 0.06));
             const turnLow = Math.max(-settings.dwaMaxTurn, state.w - 0.2);
             const turnHigh = Math.min(settings.dwaMaxTurn, state.w + 0.2);
-            const speeds = velocitySamples(low, high, settings.dwaLinearSamples, intent.v, state.v);
+            const speeds = velocitySamples(low, high, settings.dwaLinearSamples, requestedSpeed, state.v);
             const turns = velocitySamples(turnLow, turnHigh, settings.dwaAngularSamples, intent.w, state.w);
             for (const v of speeds) {
                 for (const w of turns) {
-                    const candidate = rollout(state, {v, w}, obstacles, settings);
+                    const turn = Math.abs(state.v) <= 0.02 && Math.abs(v) <= 0.02 ? intent.w : w;
+                    const candidate = rollout(state, {v, w: turn}, obstacles, settings, null, stopped.recovering);
                     if (!candidate) continue;
                     const diagnostics = dwaScore(candidate, requestedPose, intent, state, settings);
                     if (diagnostics.score < bestScore) {
@@ -207,10 +255,11 @@
         }
         const nextMemory = {blocked: hist.blocked, direction: selected === null ? memory.direction : angle(selected)};
         return {...stopped, ...(best || {}), ...hist, selected, memory: nextMemory,
-            status: best ? `${method.toUpperCase()}: direct velocity assistance` : stopped.status};
+            status: best ? (stopped.recovering ? "DWA: slow soft-cost recovery (non-increasing cost)" :
+                `${method.toUpperCase()}: direct velocity assistance`) : stopped.status};
     }
 
-    const api = {choose, valleys, histogram, poseAt, dwaScore};
+    const api = {choose, valleys, histogram, poseAt, dwaScore, requestedPath, recoveryStep, recoveryBrake};
     if (typeof module !== "undefined") module.exports = api;
     else root.Reactive = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

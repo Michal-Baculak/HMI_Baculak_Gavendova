@@ -1,5 +1,9 @@
 # Navigation layers
 
+DWA and simplified MPPI now share a swappable `LocalController` interface. DWA is
+the default; the navigation dialog selects either algorithm. See
+[controller interfaces, defaults and reset contract](CONTROLLERS.md).
+
 Small C++11 algorithm layers with no Qt, OpenCV, or communication dependencies.
 The application feeds live robot/lidar callbacks into these layers through a dedicated
 `NavigationWorker`. Odometry updates X/Y/Rot; the lidar widget overlays independent
@@ -90,6 +94,7 @@ path. Every robot callback samples reachable velocity pairs, validates their 2 s
 rollouts, and outputs the best linear/angular velocity directly. The green rollout
 is a prediction, never a trajectory the robot is subsequently asked to track.
 The older beam/tracker implementation remains only as reference code and tests.
+The optional MPPI implementation uses the same inputs, result and execution checks.
 
 Defaults match the accepted joystick demo: horizon and pose lookahead 2 s,
 position/heading/speed/cost/turn/smoothing weights 4/0.35/8/0/0.05/0.2, grid 5 by 13
@@ -104,10 +109,26 @@ score = 4 * position_error(T)^2 + 0.35 * heading_error(T)^2
       + 0.05 * abs(w - requestedW) + 0.2 * abs(w - measuredW)
 ```
 
-Both poses at T use the same initial measured state and nominal acceleration model;
-fractional times use position/shortest-angle interpolation. Requested future poses
+Both poses at T use the same initial measured pose. The requested reference is an
+exact constant-velocity arc with immediate commanded velocities, independent of
+measured velocity or acceleration. Only candidate rollouts use the nominal dynamic
+model; fractional times use position/shortest-angle interpolation. Requested future poses
 may be inside obstacles, but unsafe candidate rollouts are rejected before scoring.
 Zero cost weight disables only a preference, never the speed-dependent cost limit.
+
+If the current state already violates the soft policy (or its soft-constrained
+stopping continuation), DWA enters slow recovery instead of rejecting every
+candidate. Commanded translation is capped at 0.15 m/s in the human-requested
+direction. Raw soft cost must never increase along the rollout or its braking
+continuations; safe rotation is allowed for the circular footprint. The final
+command guard applies the same recovery policy, including latency. On the grid,
+bilinear cost is also checked for direction so a small approach cannot hide within
+a constant-valued lookup cell. Hard geometry still uses conservative cell queries
+and swept padding; interpolation never makes hard/unknown cells traversable.
+Normal speed-dependent admissibility resumes automatically when the current
+state and stopping continuation satisfy it. No autonomous reverse is introduced.
+If the footprint is already in hard inflation/unknown space, motion remains blocked
+with an explicit diagnostic; check footprint/margins, scan alignment and mapping.
 
 Apply `cost <= slowCost + (fastCost - slowCost) * clamp(abs(v) / 1 m/s, 0, 1)` at
 predicted actual speed, including each braking continuation. Defaults are 0.8 and
@@ -161,6 +182,8 @@ Visual test after rebuilding:
 `dwa_tests` checks browser-generated open-space reference commands, projected poses
 and scores, weight sensitivity, rotation/release/reverse, invalid and unknown inputs,
 and closed-loop wall avoidance at 100 ms and 30 ms intervals with slower motors.
+Recovery regressions cover retreat, rotation, release, return to normal control,
+hard/unknown rejection, and a tiny toward-wall command inside one lookup cell.
 Fixtures regenerate with `node demoRMR/navigation/tests/generate_dwa_fixtures.js`;
 save its output to `dwa_demo_fixtures.hpp`. Live behavior requires a visual test.
 
@@ -250,6 +273,11 @@ const auto status = deskewer.deskew(normalized_scan, history, corrected);
 ```
 
 ## Standalone build and checks
+
+An optional `NAVIGATION_BUILD_BENCHMARKS=ON` target, `dwa_benchmark`, measures
+controller and final-guard latency plus simulated step response. See
+[measured MSVC Debug/Release results](../../doc/dwa-benchmark.md) for timings,
+scope, raw logs and reproduction commands. It never connects to hardware.
 
 With a configured C++ compiler:
 

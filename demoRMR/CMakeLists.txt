@@ -7,6 +7,7 @@ add_executable(demoRMR
     mainwindow.ui
     robot.cpp
     robot.h
+    navigation_log.h navigation_log.cpp
     controller.hpp
     controller.cpp
     gesture.hpp
@@ -33,6 +34,8 @@ target_link_libraries(demoRMR PRIVATE
     Qt${QT_VERSION_MAJOR}::Gui
     Qt${QT_VERSION_MAJOR}::Widgets
 )
+
+target_compile_definitions(demoRMR PRIVATE NAVIGATION_LOG_ROOT="${PROJECT_SOURCE_DIR}/log")
 
 if(NOT DISABLE_AMCL)
     target_link_libraries(demoRMR PRIVATE amcl)
@@ -76,6 +79,11 @@ install(TARGETS demoRMR RUNTIME DESTINATION bin)
 
 option(DEMORMR_BUILD_TESTS "Build live lidar integration tests" OFF)
 if(DEMORMR_BUILD_TESTS)
+    add_executable(navigation_log_tests tests/navigation_log_tests.cpp navigation_log.cpp)
+    target_include_directories(navigation_log_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(navigation_log_tests PRIVATE NAVIGATION_LOG_ROOT="${CMAKE_CURRENT_BINARY_DIR}/test-logs")
+    target_link_libraries(navigation_log_tests PRIVATE demoRMR_build_options Qt${QT_VERSION_MAJOR}::Core)
+    add_test(NAME navigation_debug_log COMMAND navigation_log_tests)
     add_executable(live_lidar_tests
         tests/live_lidar_tests.cpp
         navigation_worker.h navigation_worker.cpp

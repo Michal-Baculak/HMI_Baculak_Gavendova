@@ -78,6 +78,7 @@ public:
     void setTranslationSpeed(int mmpersec);
 
     void setRotationSpeed(double radpersec);
+    void setVelocity(double mmpersec, double radpersec);
     void setArcSpeed(int mmpersec,int radius);
 #ifndef DISABLE_OPENCV
     void setCameraParameters(std::string link,std::function<int(cv::Mat)> callback )

@@ -7,6 +7,8 @@ velocity and invalidate the plan. Stop releases the command and brakes.
 
 The default method is now simplified **VFH+**. Use the Method selector, or open
 `index.html?method=vfh`, `?method=gap`, `?method=dwa`, or `?method=beam`.
+`?method=mppi` opens the [MPPI sequence-sampling demo](../mppi/README.md), with
+separate MPPI parameters and sampled-path visualization. DWA settings do not tune MPPI.
 Every method shares the joystick, map, footprint, motor model and execution guard.
 The reactive methods bypass the worker and tracker, updating velocities every
 100 ms. The compute readout measures controller work only, excluding rendering.
@@ -40,8 +42,10 @@ sample counts and yaw limit. Export tuning includes all these values. Physical
 acceleration and braking limits remain the shared model's fixed values.
 
 At the chosen lookahead `T`, compare the candidate pose with the joystick-requested
-pose at the **same time**, starting from the same measured state. Both rollouts
-include the nominal acceleration model. Fractional sample times are interpolated,
+pose at the **same time**, starting from the same measured pose. The blue requested
+motion is an exact constant-velocity arc: requested linear/angular velocities apply
+immediately, independent of measured velocity or acceleration. Only candidate
+rollouts include the nominal acceleration model. Fractional sample times are interpolated,
 using the shortest heading arc. `T` must be within the reactive rollout horizon;
 invalid edits retain the previous valid configuration and display an error.
 The previous fixed 0.75 s heading projection is replaced for DWA.
@@ -63,6 +67,13 @@ weight favors your immediate steering command. Larger smoothing resists changes.
 More samples improve resolution at a computation cost. Safety rejection happens
 before scoring, regardless of weights; a closer pose can never excuse an unsafe
 rollout. This metric evaluates one future pose, not accumulated whole-path error.
+
+When already beyond the soft-cost policy, DWA permits slow recovery (maximum
+0.15 m/s requested translation) whose soft cost never increases. Rollouts, stopping
+continuations and the execution guard all use this rule, while retaining hard
+clearance and swept padding. The circular robot can rotate in place before moving
+away. Normal cost thresholds resume after recovery. Hard inflation and map bounds
+remain forbidden even during recovery. The status explicitly identifies recovery.
 
 Blue/green circles and heading ticks show the two compared future poses. The white
 connector shows position error. The readout reports nominal errors and each weighted

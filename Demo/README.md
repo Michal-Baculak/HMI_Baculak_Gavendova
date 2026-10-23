@@ -6,6 +6,8 @@ Open `index.html` to choose a demo. No packages or build required.
 - **trajectory-simulation/**: moving robot, trajectory feedback, repeated replanning,
   adjustable motor response, actual trail, start/pause, single step, and reset.
 - **shared/**: planner and canvas rendering reused by the demos.
+- **mppi/**: CPU MPPI-style sequence sampling, weighted updates, warm starts,
+  sampled-path visualization and budget/scoring settings in the shared joystick UI.
 - **joystick-assist/**: live joystick, tunable tracker gains, planning latency,
   assistance comparison, error readouts and tuning export. Worker planning keeps
   motion running; see its README for local-file fallback limitations.
@@ -27,5 +29,6 @@ node Demo/trajectory-simulation/simulation.test.js
 node Demo/trajectory-simulation/ui.test.js
 node Demo/joystick-assist/control.test.js
 node Demo/joystick-assist/ui.test.js
+node Demo/mppi/mppi.test.js
 node Demo/joystick-assist/reactive.test.js
 ```

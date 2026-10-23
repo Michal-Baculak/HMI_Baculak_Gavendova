@@ -229,9 +229,15 @@ void testPlanningWorkerAndPaths()
     check(result.plan.reason == "DWA direct velocity assistance" && result.plan.trajectory.states.size() == 11,
           "Preview worker uses DWA configuration, not beam search");
     check(result.control_epoch == 42 && result.map_generation == 7, "Planner preserves invalidation metadata");
+    request.controller = navigation::ControllerKind::Mppi;
+    request.mppi.samples = 32;
+    request.mppi.time_budget_ms = 0;
+    worker.makePlan(request);
+    check(results == 2 && result.plan.status == navigation::PlanStatus::Valid && result.evaluated_samples > 0,
+          "Same worker interface supports MPPI preview");
     request.snapshot.costmap.reset();
     worker.makePlan(request);
-    check(results == 2 && result.plan.trajectory.states.empty(), "Missing map returns no executable trajectory");
+    check(results == 3 && result.plan.trajectory.states.empty(), "Missing map returns no executable trajectory");
 
     LidarView view;
     view.resize(600, 450);

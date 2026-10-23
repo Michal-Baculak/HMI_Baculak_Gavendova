@@ -1,8 +1,10 @@
 #pragma once
 
-#include "trajectory_planner.hpp"
+#include "local_controller.hpp"
 
 namespace navigation {
+
+constexpr double dwa_recovery_speed = controller_recovery_speed;
 
 // Defaults are the user's joystick-assist-demo configuration.
 struct DwaConfig {
@@ -19,24 +21,18 @@ struct DwaConfig {
     double max_angular = 1.5;
 };
 
-struct DwaResult {
-    PlanResult plan; // Reference and selected rollout for visualization only.
-    VelocityCommand command;
-    Pose2D requested_pose;
-    Pose2D projected_pose;
-    double position_error = 0.0;
-    double heading_error = 0.0;
-    double score = 0.0;
-};
+using DwaResult = ControllerResult;
 
-class DwaController {
+class DwaController : public LocalController {
 public:
     explicit DwaController(const DwaConfig& config = DwaConfig(),
                            const PlannerConfig& policy = PlannerConfig());
     // control_dt sets the reachable velocity window; rollout integration is 0.1 s.
     // On failure command is zero and the selected rollout is empty.
     DwaResult compute(const RobotState& state, const VelocityCommand& intent,
-                      const MotionLimits& limits, const Costmap& map, double control_dt = 0.1) const;
+                      const MotionLimits& limits, const Costmap& map, double control_dt = 0.1) override;
+    void reset() override {} // DWA has no warm-start state.
+    double maxAngular() const override { return config_.max_angular; }
 
 private:
     DwaConfig config_;

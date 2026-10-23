@@ -48,7 +48,7 @@ Costmap makeMap(bool wall = false, bool unknown = false)
 void testDemoParity()
 {
     const Costmap open = makeMap();
-    const DwaController controller;
+    DwaController controller;
     for (const DwaFixture& fixture : demo_fixtures) {
         RobotState state;
         state.pose.heading = 0.2;
@@ -73,6 +73,22 @@ void testInputsAndWeights()
 {
     const Costmap open = makeMap();
     RobotState state;
+    VelocityCommand ideal_intent;
+    ideal_intent.linear = 1;
+    const DwaResult ideal_straight = DwaController().compute(state, ideal_intent, limits(), open);
+    near(ideal_straight.requested_pose.x, 2, "Requested motion has no acceleration ramp");
+    near(ideal_straight.plan.reference.states.front().linear_velocity, 1, "Reference velocity changes immediately");
+    ideal_intent.angular = 0.5;
+    const DwaResult ideal_arc = DwaController().compute(state, ideal_intent, limits(), open);
+    near(ideal_arc.requested_pose.x, 2 * std::sin(1.0), "Exact requested circular arc x");
+    near(ideal_arc.requested_pose.y, 2 * (1 - std::cos(1.0)), "Exact requested circular arc y");
+    state.linear_velocity = -0.8;
+    state.angular_velocity = -1;
+    const DwaResult different_motion = DwaController().compute(state, ideal_intent, limits(), open);
+    near(different_motion.requested_pose.x, ideal_arc.requested_pose.x, "Measured velocity cannot alter requested arc x");
+    near(different_motion.requested_pose.y, ideal_arc.requested_pose.y, "Measured velocity cannot alter requested arc y");
+    near(different_motion.requested_pose.heading, ideal_arc.requested_pose.heading, "Measured yaw cannot alter requested heading");
+    state = RobotState();
     state.linear_velocity = 0.5;
     VelocityCommand intent;
     intent.linear = 0.5;
@@ -126,11 +142,61 @@ void testInputsAndWeights()
     check(threw, "Reject lookahead beyond horizon");
 }
 
+void testSoftCostRecovery()
+{
+    const Costmap map = makeMap(true);
+    const PlannerConfig policy;
+    DwaController controller;
+    RobotState state;
+    state.pose.x = 2.125; // Outside hard inflation, inside the zero-speed soft limit.
+    check(map.costAt(state.pose.x, state.pose.y) < 1 && !admissible(state, map, policy), "Recovery test starts soft-blocked");
+    VelocityCommand away;
+    away.linear = -1;
+    const DwaResult retreat = controller.compute(state, away, limits(), map, 0.03);
+    check(retreat.recovering && retreat.plan.status == PlanStatus::Valid && retreat.command.linear < 0,
+        "Soft-blocked robot can retreat");
+    check(std::abs(retreat.command.linear) <= dwa_recovery_speed, "Recovery speed capped");
+    check(safeRecoveryCommand(state, retreat.command, map, limits(), policy, 0.16),
+        "Final execution guard permits retreat");
+    VelocityCommand toward;
+    toward.linear = 1;
+    const DwaResult approach = controller.compute(state, toward, limits(), map, 0.03);
+    check(approach.command.linear == 0, "Recovery must not move toward wall");
+    toward.linear = 0.01;
+    check(!safeRecoveryCommand(state, toward, map, limits(), policy, 0.03),
+        "Tiny approach hidden within one cell is rejected");
+    VelocityCommand rotate;
+    rotate.angular = 0.6;
+    check(controller.compute(state, rotate, limits(), map).plan.status == PlanStatus::Valid,
+        "Circular footprint may turn in place to face away");
+    const DwaResult released = controller.compute(state, VelocityCommand(), limits(), map);
+    check(released.command.linear == 0 && released.command.angular == 0, "Recovery cannot override released intent");
+    bool normal_again = false;
+    for (int i = 0; i < 100; ++i) {
+        const DwaResult result = controller.compute(state, away, limits(), map, 0.03);
+        check(result.plan.status == PlanStatus::Valid, "Repeated recovery remains executable");
+        const bool safe = result.recovering ? safeRecoveryCommand(state, result.command, map, limits(), policy, 0.16) :
+            safeCommand(state, result.command, map, limits(), policy, 0.16);
+        check(safe, "Recovery and normal final guards agree with controller");
+        const RobotState next = advanceMotion(state, result.command, limits(), 0.03);
+        check(map.costAt(next.pose.x, next.pose.y) <= map.costAt(state.pose.x, state.pose.y) + 1e-6,
+            "Retreat never increases soft cost");
+        normal_again = normal_again || !result.recovering;
+        state = next;
+    }
+    check(normal_again && state.pose.x < 1.8, "Recovery returns to normal control after escape");
+    state = RobotState();
+    state.pose.x = 2.4;
+    const DwaResult hard = controller.compute(state, away, limits(), map);
+    check(hard.plan.status == PlanStatus::Blocked && hard.plan.trajectory.states.empty(),
+        "Hard footprint violation never permits recovery");
+}
+
 void testClosedLoop(double dt)
 {
     const Costmap map = makeMap(true);
     const PlannerConfig policy;
-    const DwaController controller;
+    DwaController controller;
     MotionLimits actual_limits = limits();
     actual_limits.acceleration *= 0.85;
     actual_limits.angular_acceleration *= 0.85;
@@ -181,6 +247,7 @@ int main()
     try {
         testDemoParity();
         testInputsAndWeights();
+        testSoftCostRecovery();
         testClosedLoop(0.1);
         testClosedLoop(0.03);
         std::cout << "DWA parity, inputs, scoring, collision and callback-rate checks passed\n";

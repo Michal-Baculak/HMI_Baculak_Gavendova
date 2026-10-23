@@ -8,6 +8,8 @@ struct PlanningRequest {
     navigation::MotionLimits limits;
     navigation::PlannerConfig config;
     navigation::DwaConfig dwa;
+    navigation::MppiConfig mppi;
+    navigation::ControllerKind controller = navigation::ControllerKind::Dwa;
     quint64 control_epoch = 0;
 };
 
@@ -17,6 +19,9 @@ struct PlanningResult {
     navigation::MotionLimits limits;
     double position_error = 0.0;
     double heading_error = 0.0;
+    int evaluated_samples = 0;
+    int valid_samples = 0;
+    bool budget_hit = false;
     quint64 control_epoch = 0;
     quint64 map_generation = 0;
 };
@@ -24,7 +29,7 @@ struct PlanningResult {
 Q_DECLARE_METATYPE(PlanningRequest)
 Q_DECLARE_METATYPE(PlanningResult)
 
-// Display-only DWA previews in manual mode. Assisted control computes synchronously
+// Display-only controller previews in manual mode. Assisted control computes synchronously
 // from the newest snapshot and never executes a worker result.
 class PlanningWorker : public QObject {
     Q_OBJECT

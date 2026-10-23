@@ -17,6 +17,15 @@ assert.equal(reactive.valleys(Array(72).fill(false))[0].count, 72);
 const wrapped = Array(72).fill(true);
 wrapped[71] = false; wrapped[0] = false;
 assert.equal(reactive.valleys(wrapped)[0].count, 2);
+// Requested motion is purely kinematic; measured velocity must not alter the arc.
+const idealState = {x: 0, y: 0, heading: 0, v: 0, w: 0};
+const idealIntent = {v: 1, w: 0.5};
+const ideal = reactive.requestedPath(idealState, idealIntent, 2);
+assert.deepEqual(ideal, reactive.requestedPath({...idealState, v: -0.8, w: -1}, idealIntent, 2));
+assert(Math.abs(ideal[20].x - 2 * Math.sin(1)) < 1e-12);
+assert(Math.abs(ideal[20].y - 2 * (1 - Math.cos(1))) < 1e-12);
+assert.equal(ideal[0].v, 1);
+assert.equal(reactive.requestedPath(idealState, {v: 1, w: 0}, 2)[20].x, 2);
 // Curved joystick intent: a larger future-position weight should pull the selected
 // command toward the requested arc, even against a competing smoothing penalty.
 const moving = {...initial, x: 6, v: 0.5};
@@ -48,6 +57,32 @@ assert(limited.command.w <= 0.1 && limited.command.w >= -0.1);
 const unsafeIntent = reactive.choose("dwa", {...initial, x: 4.4, v: 0.3}, intent, wall,
     {...settings, dwaPositionWeight: 100000, dwaHeadingWeight: 100000});
 for (const point of unsafeIntent.path.slice(1)) assert(nav.admissible(point, wall, settings));
+const nearWall = {...initial, x: 5.15};
+assert(!nav.admissible(nearWall, wall, settings), "Recovery starts beyond soft tolerance");
+const retreat = reactive.choose("dwa", nearWall, {v: -0.65, w: 0}, wall, settings);
+assert(retreat.recovering && retreat.command.v < 0 && Math.abs(retreat.command.v) <= 0.15);
+const approach = reactive.choose("dwa", nearWall, {v: 0.65, w: 0}, wall, settings);
+assert.equal(approach.command.v, 0, "Recovery cannot approach the wall");
+const rotation = reactive.choose("dwa", nearWall, {v: 0, w: 0.5}, wall, settings);
+assert(rotation.path.length > 0 && rotation.command.w === 0.5);
+const hard = reactive.choose("dwa", {...nearWall, x: 5.3}, {v: -0.65, w: 0}, wall, settings);
+assert.equal(hard.path.length, 0);
+assert.match(hard.status, /hard inflation/);
+let recoveringState = nearWall;
+let normalAgain = false;
+for (let i = 0; i < 40; i++) {
+    const result = reactive.choose("dwa", recoveringState, {v: -0.65, w: 0}, wall, settings);
+    assert(result.path.length > 0);
+    const next = plant(recoveringState, result.command, 0.85);
+    if (result.recovering) {
+        assert(reactive.recoveryStep(recoveringState, next, wall, settings));
+        assert(reactive.recoveryBrake(next, wall, settings));
+    }
+    assert(nav.cost(next.x, next.y, wall, settings) <= nav.cost(recoveringState.x, recoveringState.y, wall, settings) + 1e-6);
+    normalAgain = normalAgain || !result.recovering;
+    recoveringState = next;
+}
+assert(normalAgain && recoveringState.x < 4.8, "Recovery must restore ordinary control");
 for (const method of ["vfh", "gap", "dwa"]) {
     let state = {...initial};
     let memory = {};

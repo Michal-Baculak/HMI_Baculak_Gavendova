@@ -104,6 +104,11 @@ void libRobot::setRotationSpeed(double radpersec) //left
     robotCom.sendMessage(mess);
 }
 
+void libRobot::setVelocity(double mmpersec, double radpersec)
+{
+    robotCom.sendMessage(robot.setVelocity(mmpersec, radpersec));
+}
+
 void libRobot::setArcSpeed(int mmpersec,int radius)
 {
     std::vector<unsigned char> mess=robot.setArcSpeed(mmpersec,radius);
