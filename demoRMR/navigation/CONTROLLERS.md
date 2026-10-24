@@ -1,6 +1,6 @@
 # Swappable local velocity controllers
 
-DWA remains the default. The simplified MPPI demo is now also implemented in C++.
+Simplified MPPI is the live application default. DWA remains available.
 Choose **DWA** or **MPPI (simplified)** under **Lidar settings / Assisted controller**.
 Applying settings resets navigation and the selected controller. Both controllers
 use the same joystick/gesture input, odometry, costmap, output owner and final guard.
@@ -110,8 +110,16 @@ Controls are interpolated, clamped to current intent bounds and re-evaluated aga
 the newest state/map. Large intent changes, reversal, duplicate/old timestamps or
 gaps over 0.5 s discard the warm start. No old state trajectory is tracked.
 
-Defaults match the browser except the live sampling budget: horizon 3 s, pose
-lookahead 2 s, 256 samples, 2 iterations, temperature 0.15, linear/angular noise
+The live preset is defined in `NavigationSettings` (accepted 2026-10-24): horizon
+2 s, pose lookahead 1 s, 1024 samples, 2 iterations, temperature 0.10,
+linear/angular noise 0.20/0.90, maximum yaw 1.5 rad/s, seed 7, position/heading/speed
+weights 1/1/1, cost weight 0 and smoothing weight 6. Its sampling budget is 15 ms.
+It uses a 0.12 m footprint, zero hard margin and zero soft inflation, cost
+tolerances 0.99/0.35, acceleration 1 m/s² and map observation lifetime 4.9 s.
+Other sensor, braking and latency defaults retain the accepted values.
+
+The standalone algorithm/browser reference defaults are independent of this live
+preset. The original reference has linear/angular noise
 0.25 / 0.9, yaw limit 1.5 rad/s, seed 7, weights 4 / 0.35 / 8 / 0 / 0.2. The live
 budget is **15 ms** (browser 40 ms) to leave room in the nominal 30 ms callback.
 It is a soft budget: seed rollouts and final mean validation can exceed it. Zero
