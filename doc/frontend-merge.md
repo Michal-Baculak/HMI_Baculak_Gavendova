@@ -1,0 +1,30 @@
+# Complete frontend merge into main
+
+Merge `origin/feature/frontend` into the MPPI/semi-autonomous main branch.
+
+The layout, main-screen lidar painting, connection screen, camera/proximity view,
+gesture indicators, themes and application entry point come from the frontend
+branch. No navigation panel, MPPI checkboxes, old movement buttons or UI joystick
+are added to that interface. The frontend layout and visual component files match
+the frontend branch exactly.
+
+MPPI/DWA, accepted tuning defaults, odometry, deskewing, mapping, gesture
+recognition, robot communication, command guards and logging remain from main.
+Startup checkbox defaults are retained: gesture control enabled, assisted control
+disabled. The frontend provides its own raw lidar presentation; the backend still
+processes deskewing and mapping. There is no settings dialog added to this UI.
+
+Only backend wiring is adapted: commands and Stop use the existing command
+pipeline, Stop persists until released, gestures cannot override Stop/disconnect,
+and receiver threads are reused for the same IP. Changing IP requires an app
+restart because the backend has no transport shutdown/rebind interface.
+
+Build the application and optional tests with `DEMORMR_BUILD_TESTS=ON`.
+Headless checks cover the complete frontend screens, absence of added navigation
+controls, retained MPPI defaults, both themes, and camera-to-lidar return. Existing
+live lidar and logging tests verify the retained backend display utilities.
+
+Before committing, visually test connection, camera/lidar switching, themes,
+gesture control, Stop/Start, telemetry loss and same-IP return.
+
+The merge is staged for review without creating a commit or pushing.

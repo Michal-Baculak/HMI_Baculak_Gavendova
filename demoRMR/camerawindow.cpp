@@ -1,0 +1,449 @@
+#include "camerawindow.h"
+#include "theme.h"
+
+#include <QCloseEvent>
+#include <QResizeEvent>
+#include <QElapsedTimer>
+#include <QGridLayout>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QDateTime>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <math.h>
+
+namespace {
+const double kMinValidMm   = 130.0;   // blizke body ignorujeme
+const double kWarnMm       = 600.0;   // < 60 cm varovanie
+const double kStopMm       = 300.0;   // < 30 cm nebezpecenstvo
+const double kRingMm       = 1000.0;  // prekazky mimo zorneho pola indikujeme do 1 m
+const double kCamHalfFov   = 30.0;    // polovica horizontalneho zorneho pola kamery (stupne)
+const int    kSectorDeg    = 10;      // sirka sektora pre indikaciu
+const int    kSectors      = 360 / kSectorDeg;
+
+class LevelHold
+{
+public:
+    explicit LevelHold(int n = 0) : m_level(n, 0), m_since(n, -1) {}
+    void update(int i, int newLevel, qint64 holdMs = 700)
+    {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (newLevel >= m_level[i]) { m_level[i] = newLevel; m_since[i] = -1; }
+        else if (m_since[i] < 0)    { m_since[i] = now; }
+        else if (now - m_since[i] >= holdMs) { m_level[i] = newLevel; m_since[i] = -1; }
+    }
+    int  level(int i) const { return m_level[i]; }
+    void clear() { for (int i = 0; i < m_level.size(); ++i) { m_level[i] = 0; m_since[i] = -1; } }
+private:
+    QVector<int>    m_level;
+    QVector<qint64> m_since;
+};
+
+double signedAngle(double a) { return a > 180.0 ? a - 360.0 : a; }
+
+/// minimalna vzdialenost v kazdom 10-stupnovom sektore (-1 = nic)
+QVector<double> sectorMin(const QVector<ScanPoint> &scan)
+{
+    QVector<double> m(kSectors, -1.0);
+    for (const ScanPoint &p : scan) {
+        if (p.distMm < kMinValidMm) continue;
+        double a = fmod(p.angleDeg, 360.0);
+        if (a < 0) a += 360.0;
+        int s = static_cast<int>(a / kSectorDeg) % kSectors;
+        if (m[s] < 0 || p.distMm < m[s]) m[s] = p.distMm;
+    }
+    return m;
+}
+
+/// sektor je v zornom poli kamery? (stred sektora v +-kCamHalfFov)
+bool inFov(int sector)
+{
+    return fabs(signedAngle(sector * kSectorDeg + kSectorDeg / 2.0)) <= kCamHalfFov;
+}
+}
+
+//Obraz z kamery
+class ImageView : public QWidget
+{
+public:
+    explicit ImageView(QWidget *parent = nullptr) : QWidget(parent), m_fwd(0), m_rot(0)
+    {
+        setMinimumSize(320, 240);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        m_hold = LevelHold(kSectors);
+        auto *t = new QTimer(this);
+        QObject::connect(t, &QTimer::timeout, this, [this]() {
+            if (m_scanAge.isValid() && m_scanAge.elapsed() > 1500)
+                m_hold.clear();
+            update();
+        });
+        t->start(500);
+        QObject::connect(&Theme::instance(), &Theme::changed, this, [this]() { update(); });
+    }
+
+    void setImage(const QImage &img) { m_img = img; m_age.restart(); update(); }
+    void setScan(const QVector<ScanPoint> &scan)
+    {
+        const QVector<double> raw = sectorMin(scan);
+        for (int s = 0; s < kSectors; ++s)
+            m_hold.update(s, levelFor(s, raw[s]));
+        m_scanAge.restart();
+        update();
+    }
+    void setMotion(double f, double r) { m_fwd = f; m_rot = r; update(); }
+    void setSkeleton(const QVector<QPointF> &pts) { m_skel = pts; update(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const ThemeColors &c = Theme::instance().colors();
+        QPainter p(this);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        p.fillRect(rect(), c.canvasBg);
+
+        const bool has = !m_img.isNull();
+        const bool stale = has && (!m_age.isValid() || m_age.elapsed() > 2000);
+        const QRect target = rect();
+        if (has) {
+            const int cut = qMax(2, m_img.height() / 100);
+            const QRect src(cut, cut, m_img.width() - 2 * cut, m_img.height() - 2 * cut);
+            QSize s = src.size();
+            s.scale(target.size(), Qt::KeepAspectRatioByExpanding);
+            QRect t(QPoint(0, 0), s);
+            t.moveCenter(target.center());
+            p.drawImage(t, m_img, src);
+            if (stale)
+                p.fillRect(target, QColor(0, 0, 0, 140));
+        }
+
+        p.save();
+        p.setClipRect(target);
+        drawRing(p, target, c);
+        drawObstacles(p, target, c);
+        drawTrack(p, target, c);
+        drawSkeleton(p, target, c);
+        p.restore();
+
+        QString msg;
+        if (!has)
+            msg = "No camera image yet";
+        else if (stale)
+            msg = Icon::warn() + " Camera signal lost - showing last frame";
+        if (!msg.isEmpty()) {
+            QFont f = font();
+            f.setPixelSize(qMax(12, qRound(22 * Theme::instance().scale())));
+            f.setBold(true);
+            p.setFont(f);
+            p.setPen(has ? QColor(Qt::white) : c.muted);
+            p.drawText(rect(), Qt::AlignCenter, msg);
+        }
+    }
+
+private:
+    static int levelFor(int sector, double d)
+    {
+        if (d < 0) return 0;
+        if (inFov(sector))
+            return d < kStopMm ? 2 : (d < kWarnMm ? 1 : 0);
+        if (d > kRingMm) return 0;
+        return d < kStopMm ? 2 : 1;
+    }
+
+    void drawObstacles(QPainter &p, const QRect &r, const ThemeColors &c)
+    {
+        const double size = qBound(26.0, r.height() * 0.09, 48.0);
+        for (int s = 0; s < kSectors; ++s) {
+            if (!inFov(s)) continue;
+            const int level = m_hold.level(s);
+            if (level <= 0) continue;
+
+            const double a = signedAngle(s * kSectorDeg + kSectorDeg / 2.0);
+            const double x = r.center().x() + (a / kCamHalfFov) * (r.width() / 2.0);
+            drawWarningTriangle(p, QPointF(x, r.top() + r.height() * 0.60), level >= 2 ? c.pointDanger : c.pointWarn, size);
+        }
+    }
+
+    static void drawWarningTriangle(QPainter &p, const QPointF &centre, const QColor &col, double size)
+    {
+        QPolygonF tri;
+        tri << QPointF(centre.x(), centre.y() - size / 2)
+            << QPointF(centre.x() + size / 2, centre.y() + size / 2)
+            << QPointF(centre.x() - size / 2, centre.y() + size / 2);
+        p.setPen(QPen(Qt::white, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(col);
+        p.drawPolygon(tri);
+        QFont f = p.font();
+        f.setPixelSize(static_cast<int>(size * 0.6));
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(col == QColor("#FFB000") || col == QColor("#D98200") ? QColor("#1A1300") : QColor(Qt::white));
+        p.drawText(QRectF(centre.x() - size / 2, centre.y() - size / 4, size, size * 0.75), Qt::AlignCenter, "!");
+    }
+
+    void drawRing(QPainter &p, const QRect &r, const ThemeColors &c)
+    {
+        const QPointF ctr = r.center();
+        const double R = qMin(r.width(), r.height()) * 0.40;
+        const QRectF circle(ctr.x() - R, ctr.y() - R, 2 * R, 2 * R);
+
+        p.setPen(QPen(QColor(255, 255, 255, 150), 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(circle);
+
+        const double arcW = qBound(8.0, R * 0.09, 16.0);
+        for (int s = 0; s < kSectors; ++s) {
+            if (inFov(s)) continue;
+            const int level = m_hold.level(s);
+            if (level <= 0) continue;
+            const double a = s * kSectorDeg;
+            p.setPen(QPen(level >= 2 ? c.pointDanger : c.pointWarn, arcW, Qt::SolidLine, Qt::FlatCap));
+            p.drawArc(circle, static_cast<int>((90.0 - a - kSectorDeg) * 16), kSectorDeg * 16);
+        }
+    }
+
+    void drawSkeleton(QPainter &p, const QRect &r, const ThemeColors &)
+    {
+        if (m_skel.isEmpty())
+            return;
+        p.setPen(Qt::red);
+        p.setBrush(Qt::NoBrush);
+        for (const QPointF &pt : m_skel)
+            p.drawEllipse(QPoint(static_cast<int>(r.left() + (1.0 - pt.x()) * r.width()),
+                                 static_cast<int>(r.top()  + pt.y() * r.height())), 2, 2);
+    }
+
+    void drawTrack(QPainter &p, const QRect &r, const ThemeColors &c)
+    {
+        if (fabs(m_fwd) < 0.001 && fabs(m_rot) < 0.001)
+            return;
+
+        p.save();
+        QColor col = c.robot;
+        col.setAlpha(230);
+        QPen pen(col, 7, Qt::DashLine, Qt::RoundCap);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+
+        const double w = r.width(), h = r.height();
+        const double yBottom = r.bottom();
+
+        const double effFwd = (fabs(m_fwd) < 0.001) ? 1.0 : m_fwd;
+
+        const double yTop = r.top() + h * (effFwd < 0 ? 0.85 : 0.68);
+
+        const double shift = (-m_rot / (3.14159 / 2.0)) * w * 0.28;
+
+        for (int side = -1; side <= 1; side += 2) {
+            const double x0 = r.center().x() + side * w * 0.13;
+            const double x1 = r.center().x() + side * w * 0.05 + shift;
+            QPainterPath path(QPointF(x0, yBottom));
+            path.quadTo(QPointF((x0 + x1) / 2.0 + shift * 0.3, (yBottom + yTop) / 2.0), QPointF(x1, yTop));
+            p.drawPath(path);
+        }
+        p.restore();
+    }
+
+    QImage          m_img;
+    QElapsedTimer   m_age;
+    LevelHold       m_hold;
+    QElapsedTimer   m_scanAge;
+    QVector<QPointF> m_skel;
+    double          m_fwd, m_rot;
+};
+
+//parkovaci asistent
+class ParkingView : public QWidget
+{
+public:
+    explicit ParkingView(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setObjectName("parkingView");
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        m_hold = LevelHold(8);
+        QObject::connect(&Theme::instance(), &Theme::changed, this, [this]() { update(); });
+        QObject::connect(&Theme::instance(), &Theme::scaleChanged, this, [this]() { updateGeometry(); update(); });
+    }
+
+    QSize sizeHint() const override
+    {
+        const int s = qRound(210 * Theme::instance().scale());
+        return QSize(s, s);
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+    void setScan(const QVector<ScanPoint> &scan)
+    {
+        QVector<double> nearest(8, -1.0);
+        for (const ScanPoint &p : scan) {
+            if (p.distMm < kMinValidMm) continue;
+            double a = fmod(p.angleDeg + 22.5, 360.0);
+            if (a < 0) a += 360.0;
+            int s = static_cast<int>(a / 45.0) % 8;
+            if (nearest[s] < 0 || p.distMm < nearest[s]) nearest[s] = p.distMm;
+        }
+        const double limits[3] = {1500.0, 900.0, 450.0};
+        for (int s = 0; s < 8; ++s) {
+            const double d = nearest[s];
+            m_hold.update(s, d < 0 ? 0 : (d < limits[2] ? 3 : (d < limits[1] ? 2 : (d < limits[0] ? 1 : 0))));
+        }
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const ThemeColors &c = Theme::instance().colors();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QPointF ctr(width() / 2.0, height() / 2.0);
+        const double unit = qMin(width(), height()) / 2.0;
+
+        const double thick = unit * 0.12, gap = unit * 0.035, inner0 = unit * 0.46;
+
+        for (int s = 0; s < 8; ++s) {
+            const int level = m_hold.level(s);
+            QColor lit = level == 1 ? c.ok : (level == 2 ? c.pointWarn : c.pointDanger);
+            QColor off(255, 255, 255, 70);
+
+            for (int band = 0; band < 3; ++band) {
+                const double rOut = inner0 + (3 - band) * thick + (2 - band) * gap;
+                const double rIn  = rOut - thick;
+                p.setPen(Qt::NoPen);
+                p.setBrush(band < level ? lit : off);
+                p.drawPath(wedge(ctr, rIn, rOut, s * 45.0, 38.0));
+            }
+        }
+
+        p.setBrush(Qt::NoBrush);
+        QPen robotPen(c.robot);
+        robotPen.setWidthF(qMax(2.0, unit * 0.04));
+        p.setPen(robotPen);
+        const double rr = unit * 0.22;
+        p.drawEllipse(ctr, rr, rr);
+        p.drawLine(ctr, QPointF(ctr.x(), ctr.y() - rr));
+    }
+
+private:
+    /// vysec medzikruzia: stred sektora v stupnoch (0 = hore, hodinovo), sirka v stupnoch
+    static QPainterPath wedge(const QPointF &ctr, double rIn, double rOut, double centreDeg, double spanDeg)
+    {
+        const double start = 90.0 - centreDeg - spanDeg / 2.0;
+        const QRectF outer(ctr.x() - rOut, ctr.y() - rOut, 2 * rOut, 2 * rOut);
+        const QRectF inner(ctr.x() - rIn,  ctr.y() - rIn,  2 * rIn,  2 * rIn);
+        QPainterPath path;
+        path.arcMoveTo(outer, start);
+        path.arcTo(outer, start, spanDeg);
+        path.arcTo(inner, start + spanDeg, -spanDeg);
+        path.closeSubpath();
+        return path;
+    }
+
+    LevelHold m_hold;
+};
+
+//okno kamery
+CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
+{
+    setAttribute(Qt::WA_StyledBackground, true);
+    setWindowTitle("Robot HMI - Camera");
+    setMinimumSize(360, 300);
+    resize(1020, 700);
+
+    m_view = new ImageView;
+    m_parking = new ParkingView;
+    m_gesture = new GestureControlView;
+
+    m_stopStart = new QPushButton;
+    m_stopStart->setProperty("role", "estop");
+    m_stopStart->setProperty("big", true);
+    m_lidar = new QPushButton("LiDAR");
+    m_mode = new QPushButton(Theme::toggleText());
+    m_disconnect = new QPushButton("Disconnect");
+    const QList<QPushButton *> btns = {m_stopStart, m_lidar, m_mode, m_disconnect};
+    for (QPushButton *b : btns)
+        b->setProperty("side", true);
+    setStopped(false);
+
+    // lavy stlpec: tlacidla dole
+    auto *left = new QVBoxLayout;
+    left->setSpacing(10);
+    left->setContentsMargins(20, 20, 10, 20);
+    left->addStretch(1);
+    left->addWidget(m_stopStart);
+    left->addWidget(m_lidar);
+    left->addWidget(m_mode);
+    left->addWidget(m_disconnect);
+
+    // pravy stlpec: parkovaci asistent hore, indikator gest dole
+    auto *right = new QVBoxLayout;
+    right->setSpacing(10);
+    right->setContentsMargins(10, 20, 20, 20);
+    right->addWidget(m_parking, 0, Qt::AlignTop | Qt::AlignRight);
+    right->addStretch(1);
+    right->addWidget(m_gesture, 0, Qt::AlignBottom | Qt::AlignRight);
+
+    auto *lay = new QGridLayout(this);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(10);
+    lay->addWidget(m_view, 0, 0, 1, 3);
+    lay->addLayout(left, 0, 0);
+    lay->addLayout(right, 0, 2);
+    lay->setRowStretch(0, 1);
+    lay->setColumnStretch(1, 1);
+    m_view->lower();
+
+    connect(m_stopStart, &QPushButton::clicked, this, &CameraWindow::stopStartRequested);
+    connect(m_lidar, &QPushButton::clicked, this, &CameraWindow::lidarRequested);
+    connect(m_mode, &QPushButton::clicked, this, []() { Theme::instance().toggle(); });
+    connect(m_disconnect, &QPushButton::clicked, this, &CameraWindow::disconnectRequested);
+}
+
+void CameraWindow::setImage(const QImage &image) { m_view->setImage(image); }
+
+void CameraWindow::setScan(const QVector<ScanPoint> &scan)
+{
+    m_view->setScan(scan);
+    m_parking->setScan(scan);
+}
+
+void CameraWindow::setSkeleton(const QVector<QPointF> &points) { m_view->setSkeleton(points); }
+
+void CameraWindow::setMotion(double forwardMmPerS, double rotRadPerS) { m_view->setMotion(forwardMmPerS, rotRadPerS); }
+
+void CameraWindow::setGestureState(const GestureState &state)
+{
+    m_gesture->setState(state);
+
+    double fwd = (state.rightTracked && state.rightActive) ? state.linear : 0.0;
+    double rot = (state.leftTracked && state.leftActive) ? state.angular : 0.0;
+
+    m_view->setMotion(fwd, rot);
+}
+
+void CameraWindow::setStopped(bool stopped)
+{
+    if (stopped) {
+        m_stopStart->setText(QString(QChar(0x25B6)) + " START");
+        Theme::setProp(m_stopStart, "role", "ok");
+    } else {
+        m_stopStart->setText(Icon::stop() + " STOP");
+        Theme::setProp(m_stopStart, "role", "estop");
+    }
+}
+
+void CameraWindow::closeEvent(QCloseEvent *event)
+{
+    event->ignore();
+    emit lidarRequested();
+}
+
+void CameraWindow::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    Theme::instance().fitToWindow(event->size());
+}

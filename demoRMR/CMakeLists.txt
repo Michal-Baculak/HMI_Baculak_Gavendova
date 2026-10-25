@@ -19,6 +19,10 @@ add_executable(demoRMR
     velocity_joystick.h
     velocity_joystick.cpp
     planning_worker.h planning_worker.cpp
+    theme.h theme.cpp
+    connectionwindow.h connectionwindow.cpp
+    camerawindow.h camerawindow.cpp
+    gesturecontrolview.h gesturecontrolview.cpp
 )
 
 target_include_directories(demoRMR PRIVATE
@@ -79,6 +83,17 @@ install(TARGETS demoRMR RUNTIME DESTINATION bin)
 
 option(DEMORMR_BUILD_TESTS "Build live lidar integration tests" OFF)
 if(DEMORMR_BUILD_TESTS)
+    enable_testing()
+    get_target_property(frontend_test_sources demoRMR SOURCES)
+    list(REMOVE_ITEM frontend_test_sources main.cpp)
+    add_executable(frontend_integration_tests tests/frontend_integration_tests.cpp ${frontend_test_sources})
+    target_include_directories(frontend_integration_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "$<TARGET_PROPERTY:demoRMR,INCLUDE_DIRECTORIES>")
+    target_link_libraries(frontend_integration_tests PRIVATE "$<TARGET_PROPERTY:demoRMR,LINK_LIBRARIES>")
+    target_compile_definitions(frontend_integration_tests PRIVATE NAVIGATION_LOG_ROOT="${CMAKE_CURRENT_BINARY_DIR}/test-logs")
+    set_target_properties(frontend_integration_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME frontend_integration COMMAND frontend_integration_tests "${CMAKE_CURRENT_BINARY_DIR}/frontend-preview")
+    set_tests_properties(frontend_integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(navigation_log_tests tests/navigation_log_tests.cpp navigation_log.cpp)
     target_include_directories(navigation_log_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(navigation_log_tests PRIVATE NAVIGATION_LOG_ROOT="${CMAKE_CURRENT_BINARY_DIR}/test-logs")
@@ -94,4 +109,6 @@ if(DEMORMR_BUILD_TESTS)
     target_include_directories(live_lidar_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(live_lidar_tests PRIVATE navigation_layers librobot
         Qt${QT_VERSION_MAJOR}::Widgets)
+    add_test(NAME live_lidar_integration COMMAND live_lidar_tests)
+    set_tests_properties(live_lidar_integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

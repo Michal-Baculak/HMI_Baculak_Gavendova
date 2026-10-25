@@ -3,6 +3,8 @@
 
 #include <QMainWindow>
 #include <QTimer>
+#include <QElapsedTimer>
+#include "gesturecontrolview.h"
 #ifdef _WIN32
 #define NOMINMAX
 #include<windows.h>
@@ -24,11 +26,14 @@
 #ifndef DISABLE_JOYSTICK
 #include <QJoysticks.h>
 #endif
+
+class ConnectionWindow;
+class CameraWindow;
+
 namespace Ui {
 class MainWindow;
 }
 
-///toto je trieda s oknom.. ktora sa spusti ked sa spusti aplikacia.. su tu vsetky gombiky a spustania...
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -39,35 +44,39 @@ public:
 #endif
 
 #ifndef DISABLE_SKELETON
+    int processThisSkeleton(skeleton skeledata);
+    int updateSkeletonPicture;
+    skeleton skeleJoints;
 #endif
     explicit MainWindow(QWidget *parent = 0);
     ~MainWindow();
 
+    /// zobrazi okno pripojenia (vstupny bod aplikacie, vola sa z main.cpp)
+    void showConnection();
+
    private slots:
-    void on_pushButton_9_clicked();
+    void onConnectRequested(const QString &ip);
+    void onDisconnectClicked();
+    void onEstopClicked();
+    void engageSafetyStop();
+    void onWatchdog();
 
-    void on_pushButton_2_clicked();
-
-    void on_pushButton_3_clicked();
-
-    void on_pushButton_6_clicked();
-
-    void on_pushButton_5_clicked();
-
-    void on_pushButton_4_clicked();
-
-    void on_pushButton_clicked();
-
+    void onCameraClicked();
+    void onLidarClicked();
+    //void onLoggingClicked();
 
     void configureNavigation();
+
+    int paintThisLidar(const LaserMeasurement &laserData);
 #ifndef DISABLE_OPENCV
     int paintThisCamera(const cv::Mat &cameraData);
 #endif
 #ifndef DISABLE_SKELETON
     int paintThisSkeleton(const skeleton &skeledata);
 #endif
-    void on_pushButton_10_clicked();
 
+private:
+    enum CommState { CommWaiting, CommOk, CommNoData, CommLost };
 
 
 private:
@@ -76,6 +85,12 @@ private:
     Ui::MainWindow *ui;
      NavigationSettings navigation_settings_;
      double lidar_view_range_ = 6.0;
+     void paintEvent(QPaintEvent *event);
+     void closeEvent(QCloseEvent *event);
+     void resizeEvent(QResizeEvent *event);
+     int updateLaserPicture;
+     LaserMeasurement copyOfLaserData;
+         int datacounter;
      std::string ipaddress;
 
 
@@ -83,11 +98,41 @@ private:
 #ifndef DISABLE_JOYSTICK
      QJoysticks *instance;
 #endif
+
+    bool canDrive() const;
+    void drive(int forwardMmPerS, double rotRadPerS);
+    void stopMotion();
+    void releaseSafetyStop();
+    void markData();
+    int  evaluateObstacle();
+    void updateControls();
+    void updateConnLabel();
+
+    ConnectionWindow *m_connWin;
+    CameraWindow     *m_camWin;
+    GestureState      m_gestureState;
+    bool              m_skeletonSeen;
+    QElapsedTimer     m_sinceSkeleton;
+
+    bool       m_transportStarted = false;
+    bool       m_connected;
+    bool       m_estop;
+    bool       m_signalsConnected;
+    bool       m_joystickConnected;
+    bool       m_hasLaser;
+    CommState  m_commState;
+    bool       m_gotData;
+    int        m_obstacle;
+    QElapsedTimer m_sinceConnect;
+    QElapsedTimer m_sinceData;
+    QTimer    *m_watchdog;
+
   public slots:
      void setUiValues(double robotX,double robotY,double robotFi);
 #ifndef DISABLE_AMCL
      void setUiAMCLValues(double robotX,double robotY,double robotFi);
 #endif
+     void setGestureState(const GestureState &state);
      void loadRegulatorLimits();
      void loadGestureSettings();
 };
