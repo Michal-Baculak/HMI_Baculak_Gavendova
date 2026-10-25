@@ -2,7 +2,7 @@
 
 Merge `origin/feature/frontend` into the MPPI/semi-autonomous main branch.
 
-The layout, main-screen lidar painting, connection screen, camera/proximity view,
+The layout, connection screen, camera/proximity view,
 gesture indicators, themes and application entry point come from the frontend
 branch. No navigation panel, MPPI checkboxes, old movement buttons or UI joystick
 are added to that interface. The frontend layout and visual component files match
@@ -11,8 +11,10 @@ the frontend branch exactly.
 MPPI/DWA, accepted tuning defaults, odometry, deskewing, mapping, gesture
 recognition, robot communication, command guards and logging remain from main.
 Startup checkbox defaults are retained: gesture control enabled, assisted control
-disabled. The frontend provides its own raw lidar presentation; the backend still
-processes deskewing and mapping. There is no settings dialog added to this UI.
+disabled. The main canvas displays deskewed lidar and the costmap in the current
+robot frame, with stale frames faded and missing pose coverage indicated. Raw
+packets remain available to the camera/proximity indicators. There is no settings
+dialog added to this UI.
 
 Only backend wiring is adapted: commands and Stop use the existing command
 pipeline, Stop persists until released, gestures cannot override Stop/disconnect,

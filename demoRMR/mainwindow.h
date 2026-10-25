@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QImage>
 #include <QTimer>
 #include <QElapsedTimer>
 #include "gesturecontrolview.h"
@@ -68,6 +69,7 @@ public:
     void configureNavigation();
 
     int paintThisLidar(const LaserMeasurement &laserData);
+    void paintDeskewedLidar(const LidarFrame& frame);
 #ifndef DISABLE_OPENCV
     int paintThisCamera(const cv::Mat &cameraData);
 #endif
@@ -76,6 +78,7 @@ public:
 #endif
 
 private:
+    friend class FrontendIntegrationTestAccess;
     enum CommState { CommWaiting, CommOk, CommNoData, CommLost };
 
 
@@ -90,6 +93,12 @@ private:
      void resizeEvent(QResizeEvent *event);
      int updateLaserPicture;
      LaserMeasurement copyOfLaserData;
+     LidarFrame m_lidarFrame;
+     QImage m_costmapImage;
+     navigation::Pose2D m_displayPose;
+     bool m_hasDisplayPose = false;
+     bool m_hasDeskewed = false;
+     QElapsedTimer m_sinceDeskewed;
          int datacounter;
      std::string ipaddress;
 

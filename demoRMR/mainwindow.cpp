@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QVector>
+#include <cmath>
 #include <math.h>
 ///TOTO JE DEMO PROGRAM...AK SI HO NASIEL NA PC V LABAKU NEPREPISUJ NIC,ALE SKOPIRUJ SI MA NIEKAM DO INEHO FOLDERA
 /// AK HO MAS Z GITU A ROBIS NA LABAKOVOM PC, TAK SI HO VLOZ DO FOLDERA KTORY JE JASNE ODLISITELNY OD TVOJICH KOLEGOV
@@ -67,6 +68,18 @@ MainWindow::MainWindow(QWidget *parent) :
     ipaddress="127.0.0.1";
 
     ui->setupUi(this);
+    connect(&_robot, &robot::publishDeskewedLidar, this, &MainWindow::paintDeskewedLidar);
+    connect(&_robot, &robot::resetLidarDisplay, this, [this] {
+        m_hasDeskewed = false;
+        m_hasDisplayPose = false;
+        m_lidarFrame = LidarFrame();
+        m_costmapImage = QImage();
+        update();
+    });
+    connect(&_robot, &robot::resetMapDisplay, this, [this] {
+        m_costmapImage = QImage();
+        update();
+    });
     datacounter=0;
     updateLaserPicture=0;
     timer=nullptr;
@@ -152,6 +165,25 @@ void MainWindow::paintEvent(QPaintEvent *event)
     const double pxPerMm = 0.1;                                // povodna mierka: 1 px = 10 mm
 
 
+    // Both the costmap and corrected rays are in odom. Rotate them into the
+    // current robot frame: forward is up and left is left on the frontend canvas.
+    const double scale = pxPerMm * 1000.0;
+    const double cosine = std::cos(m_displayPose.heading);
+    const double sine = std::sin(m_displayPose.heading);
+    const QTransform odomToScreen(sine * scale, -cosine * scale,
+        -cosine * scale, -sine * scale,
+        centre.x() - sine * scale * m_displayPose.x + cosine * scale * m_displayPose.y,
+        centre.y() + cosine * scale * m_displayPose.x + sine * scale * m_displayPose.y);
+    if (m_hasDeskewed && !m_costmapImage.isNull()) {
+        const auto& map = m_lidarFrame.costmap;
+        painter.save();
+        if (m_sinceDeskewed.elapsed() > 500) painter.setOpacity(0.3);
+        painter.setWorldTransform(odomToScreen);
+        painter.drawImage(QRectF(map.origin_x, map.origin_y,
+            map.width * map.resolution, map.height * map.resolution), m_costmapImage);
+        painter.restore();
+    }
+
     // sledovany sektor pred robotom (vyplni sa farbou pri prekazke)
     {
         double r = kObstacleWarnMm*pxPerMm;
@@ -167,69 +199,15 @@ void MainWindow::paintEvent(QPaintEvent *event)
                         static_cast<int>(2*kFrontHalfAngle)*16);
     }
 
-    if(m_hasLaser)
-    {
-        updateLaserPicture=0;
-#ifdef DISABLE_AMCL
-        QPen pointPen(c.point);
-        pointPen.setWidth(3);
-        painter.setBrush(Qt::NoBrush);
-        for(int k=0;k<copyOfLaserData.numberOfScans;k++)
-        {
-            double d = copyOfLaserData.Data[k].scanDistance;
-            double a = copyOfLaserData.Data[k].scanAngle;
-            if(d<=0) continue;
-            double rad = a*3.14159/180.0;
-            double xp = centre.x() + d*sin(rad)*pxPerMm;
-            double yp = centre.y() - d*cos(rad)*pxPerMm;
-
-            QColor col = c.point;
-            if(d>=kMinValidMm && isFront(a))
-            {
-                if(d<kObstacleStopMm)      col = c.pointDanger;
-                else if(d<kObstacleWarnMm) col = c.pointWarn;
-            }
-            pointPen.setColor(col);
-            painter.setPen(pointPen);
-            painter.drawEllipse(QPointF(xp, yp), 2.0, 2.0);
+    if (m_hasDeskewed) {
+        painter.save();
+        if (m_sinceDeskewed.elapsed() > 500) painter.setOpacity(0.3);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(c.point);
+        for (const auto& ray : m_lidarFrame.corrected.rays) {
+            painter.drawEllipse(odomToScreen.map(QPointF(ray.endpoint.x, ray.endpoint.y)), 2.0, 2.0);
         }
-#else
-        QRect rect = area;
-        int rows = static_cast<int>(_robot.getAmclMap().height);
-        int cols = static_cast<int>(_robot.getAmclMap().width);
-
-        double cellWidth  = static_cast<double>(rect.width()) / cols;
-        double cellHeight = static_cast<double>(rect.height()) / rows;
-
-        for (int r = 0; r < rows; ++r) {
-            for (int cc = 0; cc < cols; ++cc) {
-                QRectF cellRect(cc * cellWidth+rect.topLeft().x(), r * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
-
-                if (_robot.getAmclMap().distanceField[_robot.getAmclMap().index(cc,r)]==1)
-                    painter.setBrush( QColor(0, 200, 0));  // green
-                else
-                    painter.setBrush( Qt::black);
-
-                painter.setPen(QColor(100, 100, 100)); // light gray lines
-                painter.drawRect(cellRect);
-            }
-        }
-
-        float robotXp=_robot.getBestParticle().x;
-        float robotYp=_robot.getBestParticle().y;
-        float robotThetaP=_robot.getBestParticle().theta;
-        painter.setPen(QColor(200, 0, 0)); // light gray lines
-        for(int k=0;k<copyOfLaserData.numberOfScans;k++)
-        {
-            float angleRad = robotThetaP -( copyOfLaserData.Data[k].scanAngle) * 3.14159 / 180.0f;
-            float lx = robotXp + copyOfLaserData.Data[k].scanDistance * std::cos(angleRad);
-            float ly = robotYp + copyOfLaserData.Data[k].scanDistance * std::sin(angleRad);
-            int gx, gy;
-            _robot.getGridCoordinates(lx, ly, gx, gy);
-            QRectF cellRect(gx * cellWidth+rect.topLeft().x(), gy * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
-             painter.drawRect(cellRect);
-        }
-#endif
+        painter.restore();
     }
 
     // znacka robota v strede (kruh + ciara = smer jazdy hore)
@@ -256,15 +234,20 @@ void MainWindow::paintEvent(QPaintEvent *event)
         painter.setPen(c.muted);
         painter.drawText(area, Qt::AlignCenter, "Not connected");
     }
-    else if(!m_hasLaser)
+    else if(!m_hasDeskewed)
     {
         painter.setPen(c.muted);
-        painter.drawText(area, Qt::AlignCenter, "Waiting for lidar data...");
+        painter.drawText(area, Qt::AlignCenter, "Waiting for deskewed lidar / pose coverage...");
     }
     else if(m_commState==CommLost)
     {
         painter.setPen(c.pointDanger);
         painter.drawText(area.adjusted(0,10,0,0), Qt::AlignHCenter|Qt::AlignTop, Icon::warn()+" DATA OUTDATED - communication lost");
+    }
+    else if (m_sinceDeskewed.elapsed() > 500) {
+        painter.setPen(c.pointDanger);
+        painter.drawText(area.adjusted(0,10,0,0), Qt::AlignHCenter|Qt::AlignTop,
+            Icon::warn() + " Deskewed lidar data outdated");
     }
 
 #ifndef DISABLE_SKELETON
@@ -344,6 +327,10 @@ void MainWindow::onConnectRequested(const QString &ip)
     m_estop = false;
     m_gotData = false;
     m_hasLaser = false;
+    m_hasDeskewed = false;
+    m_hasDisplayPose = false;
+    m_lidarFrame = LidarFrame();
+    m_costmapImage = QImage();
     m_obstacle = 0;
     m_commState = CommWaiting;
     m_sinceConnect.restart();
@@ -369,6 +356,10 @@ void MainWindow::onDisconnectClicked()
     m_connected = false;
     m_estop = false;
     m_hasLaser = false;
+    m_hasDeskewed = false;
+    m_hasDisplayPose = false;
+    m_lidarFrame = LidarFrame();
+    m_costmapImage = QImage();
     m_obstacle = 0;
     m_skeletonSeen = false;
     m_gestureState = GestureState();
@@ -474,6 +465,7 @@ void MainWindow::onWatchdog()
 
     if(m_estop)
         stopMotion();
+    update(); // Refresh scan age even when sensor callbacks have stopped.
 }
 
 /// zaznam, ze z robota prisli data
@@ -548,10 +540,12 @@ void MainWindow::updateConnLabel()
 void  MainWindow::setUiValues(double robotX,double robotY,double robotFi)
 {
     if(!m_connected) return;
-    //ui->lineEdit_2->setText(QString::number(robotX));
-    //ui->lineEdit_3->setText(QString::number(robotY));
-    //ui->lineEdit_4->setText(QString::number(robotFi));
+    m_displayPose.x = robotX;
+    m_displayPose.y = robotY;
+    m_displayPose.heading = robotFi;
+    m_hasDisplayPose = true;
     markData();
+    update();
 }
 #ifndef DISABLE_AMCL
 void MainWindow::setUiAMCLValues(double robotX, double robotY, double robotFi)
@@ -559,6 +553,34 @@ void MainWindow::setUiAMCLValues(double robotX, double robotY, double robotFi)
     std::cout<<"poloha z amcl dosla.. asi si to uprav"<<std::endl;
 }
 #endif
+
+void MainWindow::paintDeskewedLidar(const LidarFrame& frame)
+{
+    if (!m_connected) return;
+    m_lidarFrame = frame;
+    if (!m_hasDisplayPose) m_displayPose = frame.reference_pose;
+    m_hasDeskewed = true;
+    m_sinceDeskewed.restart();
+    m_costmapImage = QImage();
+    const auto& map = frame.costmap;
+    if (map.width > 0 && map.height > 0 && map.resolution > 0 &&
+        map.costs.size() == static_cast<std::size_t>(map.width) * map.height) {
+        m_costmapImage = QImage(map.width, map.height, QImage::Format_ARGB32);
+        if (!m_costmapImage.isNull()) {
+            for (int y = 0; y < map.height; ++y) {
+                QRgb* row = reinterpret_cast<QRgb*>(m_costmapImage.scanLine(y));
+                for (int x = 0; x < map.width; ++x) {
+                    const float cost = map.costs[y * map.width + x];
+                    if (cost < 0) row[x] = qRgba(100, 110, 125, 35); // Unknown.
+                    else if (cost >= 1) row[x] = qRgba(220, 55, 65, 150); // Hard forbidden.
+                    else if (cost > 0) row[x] = qRgba(245, 165, 45, 30 + static_cast<int>(cost * 150));
+                    else row[x] = qRgba(0, 0, 0, 0); // Free.
+                }
+            }
+        }
+    }
+    update();
+}
 
 int MainWindow::paintThisLidar(const LaserMeasurement &laserData)
 {
