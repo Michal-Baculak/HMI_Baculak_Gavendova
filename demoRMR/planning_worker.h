@@ -14,6 +14,7 @@ struct PlanningRequest {
 };
 
 struct PlanningResult {
+    bool assisted = false; // Manual previews show intent; assisted predictions are selected for execution.
     navigation::PlanResult plan;
     navigation::VelocityCommand intent;
     navigation::MotionLimits limits;

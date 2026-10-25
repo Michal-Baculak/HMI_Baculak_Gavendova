@@ -11,6 +11,7 @@ class QLabel;
 class QPushButton;
 class ImageView;
 class ParkingView;
+struct PlanningResult;
 
 struct ScanPoint
 {
@@ -26,7 +27,10 @@ public:
 
     void setImage(const QImage &image);
     void setScan(const QVector<ScanPoint> &scan);
-    void setMotion(double forwardMmPerS, double rotRadPerS);
+    void setPlan(const PlanningResult& plan);
+    void setRobotPose(double x, double y, double heading);
+    void clearPrediction();
+    void setAppliedVelocity(double linear, double angular);
     void setGestureState(const GestureState &state);
     void setSkeleton(const QVector<QPointF> &points);
     void setStopped(bool stopped);

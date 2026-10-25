@@ -69,6 +69,7 @@ signals:
     void planningInput(const PlanningRequest& request);
     void publishPlan(const PlanningResult& result);
     void publishControlStatus(const QString& text);
+    void publishAppliedVelocity(double linear, double angular); // Outgoing SI setpoint, after bounds/guards.
     #ifndef DISABLE_OPENCV
     void publishCamera(const cv::Mat &camframe);
 #endif

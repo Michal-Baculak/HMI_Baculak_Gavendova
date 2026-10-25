@@ -271,6 +271,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     status = released ? "Assisted: stopping on command release" : QString::fromStdString(selected.plan.reason);
     if (now - last_control_status_ > std::chrono::milliseconds(100)) {
         PlanningResult display;
+        display.assisted = true;
         display.plan = selected.plan;
         display.intent = intent;
         display.limits = limits;
@@ -345,6 +346,7 @@ void robot::setSpeed(double forw, double rots)
     forw = bounded.linear * M_TO_MM;
     rots = bounded.angular;
     robotCom.setVelocity(forw, rots);
+    emit publishAppliedVelocity(forw / M_TO_MM, rots);
     navigation_log_.write({{"type", "command"}, {"plan_id", double(command_plan_id_)},
         {"v", forw / M_TO_MM}, {"w", rots}});
     command_plan_id_ = 0;

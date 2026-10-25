@@ -5,8 +5,8 @@ Merge `origin/feature/frontend` into the MPPI/semi-autonomous main branch.
 The layout, connection screen, camera/proximity view,
 gesture indicators, themes and application entry point come from the frontend
 branch. No navigation panel, MPPI checkboxes, old movement buttons or UI joystick
-are added to that interface. The frontend layout and visual component files match
-the frontend branch exactly.
+are added to that interface. The frontend layout and themes are retained, with
+live processed lidar and trajectory overlays supplied by the navigation backend.
 
 MPPI/DWA, accepted tuning defaults, odometry, deskewing, mapping, gesture
 recognition, robot communication, command guards and logging remain from main.
@@ -15,6 +15,13 @@ disabled. The main canvas displays deskewed lidar and the costmap in the current
 robot frame, with stale frames faded and missing pose coverage indicated. Raw
 packets remain available to the camera/proximity indicators. There is no settings
 dialog added to this UI.
+
+The camera track follows published trajectory samples in the current robot frame:
+the selected path during assistance, or the requested arc during manual control.
+It uses a schematic ground-plane perspective, without calibrated camera intrinsics
+or mounting extrinsics. Gesture bars do not alter the track. Stop/zero output,
+invalid assisted plans and stale plan/odometry hide it. Reverse and in-place turns
+are indicated explicitly rather than drawing a forward road for them.
 
 Only backend wiring is adapted: commands and Stop use the existing command
 pipeline, Stop persists until released, gestures cannot override Stop/disconnect,

@@ -1,5 +1,8 @@
 #include "camerawindow.h"
 #include "theme.h"
+#include "planning_worker.h"
+#include "camera_path.h"
+#include <algorithm>
 
 #include <QCloseEvent>
 #include <QResizeEvent>
@@ -67,8 +70,9 @@ bool inFov(int sector)
 class ImageView : public QWidget
 {
 public:
-    explicit ImageView(QWidget *parent = nullptr) : QWidget(parent), m_fwd(0), m_rot(0)
+    explicit ImageView(QWidget *parent = nullptr) : QWidget(parent)
     {
+        setObjectName("cameraImageView");
         setMinimumSize(320, 240);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         m_hold = LevelHold(kSectors);
@@ -91,7 +95,37 @@ public:
         m_scanAge.restart();
         update();
     }
-    void setMotion(double f, double r) { m_fwd = f; m_rot = r; update(); }
+    void setPlan(const PlanningResult& result)
+    {
+        if (m_stopped || (result.assisted && result.plan.status != navigation::PlanStatus::Valid)) {
+            clearPrediction();
+            return;
+        }
+        m_path = result.assisted ? result.plan.trajectory : result.plan.reference;
+        m_reverse = result.intent.linear < -0.001;
+        m_turn = result.intent.angular;
+        m_predictionAge.restart();
+        m_computeMs = result.plan.milliseconds;
+        update();
+    }
+    void setRobotPose(double x, double y, double heading)
+    {
+        m_robotPose.x = x;
+        m_robotPose.y = y;
+        m_robotPose.heading = heading;
+        m_poseAge.restart();
+        update();
+    }
+    void clearPrediction() { m_path.states.clear(); m_predictionAge.invalidate(); update(); }
+    void setStopped(bool stopped) { m_stopped = stopped; if (stopped) clearPrediction(); }
+    void setAppliedVelocity(double linear, double angular)
+    {
+        m_outputKnown = true;
+        m_appliedTurn = angular;
+        m_outputStopped = std::abs(linear) < 1e-6 && std::abs(angular) < 1e-6;
+        if (m_outputStopped) clearPrediction();
+        else update();
+    }
     void setSkeleton(const QVector<QPointF> &pts) { m_skel = pts; update(); }
 
 protected:
@@ -217,31 +251,32 @@ private:
 
     void drawTrack(QPainter &p, const QRect &r, const ThemeColors &c)
     {
-        if (fabs(m_fwd) < 0.001 && fabs(m_rot) < 0.001)
-            return;
-
+        // Do not show a trajectory after its plan or odometry has gone stale.
+        if (m_stopped || m_outputStopped || !m_predictionAge.isValid() || m_predictionAge.elapsed() + m_computeMs > 750 ||
+            !m_poseAge.isValid() || m_poseAge.elapsed() > 250 || m_path.states.size() < 2) return;
+        const CameraTrack track = projectCameraTrack(m_path, m_robotPose, r, 0.12);
         p.save();
-        QColor col = c.robot;
-        col.setAlpha(230);
-        QPen pen(col, 7, Qt::DashLine, Qt::RoundCap);
-        p.setPen(pen);
+        QColor color = c.robot;
+        color.setAlpha(230);
+        p.setPen(QPen(color, 5, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-
-        const double w = r.width(), h = r.height();
-        const double yBottom = r.bottom();
-
-        const double effFwd = (fabs(m_fwd) < 0.001) ? 1.0 : m_fwd;
-
-        const double yTop = r.top() + h * (effFwd < 0 ? 0.85 : 0.68);
-
-        const double shift = (-m_rot / (3.14159 / 2.0)) * w * 0.28;
-
-        for (int side = -1; side <= 1; side += 2) {
-            const double x0 = r.center().x() + side * w * 0.13;
-            const double x1 = r.center().x() + side * w * 0.05 + shift;
-            QPainterPath path(QPointF(x0, yBottom));
-            path.quadTo(QPointF((x0 + x1) / 2.0 + shift * 0.3, (yBottom + yTop) / 2.0), QPointF(x1, yTop));
-            p.drawPath(path);
+        if (!m_reverse && !track.left.isEmpty()) {
+            for (const auto& edge : {track.left, track.right}) {
+                QPainterPath line(edge.front());
+                for (int i = 1; i < edge.size(); ++i) line.lineTo(edge[i]);
+                p.drawPath(line);
+            }
+        } else {
+            QString text;
+            if (m_reverse) text = "Reverse: path behind camera";
+            else {
+                const double turn = m_outputKnown ? m_appliedTurn : m_turn;
+                if (std::abs(turn) > 0.01) text = turn > 0 ? "Turning left in place" : "Turning right in place";
+            }
+            if (!text.isEmpty()) {
+                p.setPen(c.robot);
+                p.drawText(r.adjusted(0, 0, 0, -20), Qt::AlignHCenter | Qt::AlignBottom, text);
+            }
         }
         p.restore();
     }
@@ -251,7 +286,17 @@ private:
     LevelHold       m_hold;
     QElapsedTimer   m_scanAge;
     QVector<QPointF> m_skel;
-    double          m_fwd, m_rot;
+    navigation::Trajectory m_path;
+    navigation::Pose2D m_robotPose;
+    QElapsedTimer m_predictionAge;
+    QElapsedTimer m_poseAge;
+    double m_computeMs = 0;
+    double m_turn = 0;
+    bool m_reverse = false;
+    bool m_stopped = false;
+    bool m_outputKnown = false;
+    bool m_outputStopped = false;
+    double m_appliedTurn = 0;
 };
 
 //parkovaci asistent
@@ -413,20 +458,19 @@ void CameraWindow::setScan(const QVector<ScanPoint> &scan)
 
 void CameraWindow::setSkeleton(const QVector<QPointF> &points) { m_view->setSkeleton(points); }
 
-void CameraWindow::setMotion(double forwardMmPerS, double rotRadPerS) { m_view->setMotion(forwardMmPerS, rotRadPerS); }
+void CameraWindow::setPlan(const PlanningResult& plan) { m_view->setPlan(plan); }
+void CameraWindow::setRobotPose(double x, double y, double heading) { m_view->setRobotPose(x, y, heading); }
+void CameraWindow::clearPrediction() { m_view->clearPrediction(); }
+void CameraWindow::setAppliedVelocity(double linear, double angular) { m_view->setAppliedVelocity(linear, angular); }
 
 void CameraWindow::setGestureState(const GestureState &state)
 {
     m_gesture->setState(state);
-
-    double fwd = (state.rightTracked && state.rightActive) ? state.linear : 0.0;
-    double rot = (state.leftTracked && state.leftActive) ? state.angular : 0.0;
-
-    m_view->setMotion(fwd, rot);
 }
 
 void CameraWindow::setStopped(bool stopped)
 {
+    m_view->setStopped(stopped);
     if (stopped) {
         m_stopStart->setText(QString(QChar(0x25B6)) + " START");
         Theme::setProp(m_stopStart, "role", "ok");

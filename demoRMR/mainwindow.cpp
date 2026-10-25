@@ -91,6 +91,10 @@ _robot.startLoging=false;
 
     m_connWin = new ConnectionWindow();
     m_camWin  = new CameraWindow();
+    connect(&_robot, &robot::publishPlan, m_camWin, &CameraWindow::setPlan);
+    connect(&_robot, &robot::publishAppliedVelocity, m_camWin, &CameraWindow::setAppliedVelocity);
+    connect(&_robot, &robot::resetLidarDisplay, m_camWin, &CameraWindow::clearPrediction);
+    connect(&_robot, &robot::resetMapDisplay, m_camWin, &CameraWindow::clearPrediction);
 
     m_watchdog = new QTimer(this);
     connect(m_watchdog, &QTimer::timeout, this, &MainWindow::onWatchdog);
@@ -316,7 +320,6 @@ void MainWindow::onConnectRequested(const QString &ip)
             if(/*js==0 &&*/ axis==1){forw=-value*300;}
             if(/*js==0 &&*/ axis==0){rot=-value*(3.14159/2.0);}
             this->_robot.setSpeedVal(forw,rot);
-            this->m_camWin->setMotion(forw,rot);
         }
         );
         m_joystickConnected = true;
@@ -389,7 +392,6 @@ void MainWindow::drive(int forwardMmPerS, double rotRadPerS)
     if(!canDrive())
         return;
     _robot.setSpeedVal(forwardMmPerS, rotRadPerS);
-    m_camWin->setMotion(forwardMmPerS, rotRadPerS);
 }
 
 void MainWindow::stopMotion()
@@ -397,7 +399,7 @@ void MainWindow::stopMotion()
     _robot.setGestureControlEnabled(false);
     _robot.setSpeedVal(0, 0);
     setGestureState(GestureState());
-    m_camWin->setMotion(0,0);
+    m_camWin->clearPrediction();
 }
 
 void MainWindow::engageSafetyStop()
@@ -544,6 +546,7 @@ void  MainWindow::setUiValues(double robotX,double robotY,double robotFi)
     m_displayPose.y = robotY;
     m_displayPose.heading = robotFi;
     m_hasDisplayPose = true;
+    m_camWin->setRobotPose(robotX, robotY, robotFi);
     markData();
     update();
 }

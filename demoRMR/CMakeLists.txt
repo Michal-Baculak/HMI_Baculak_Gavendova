@@ -22,6 +22,7 @@ add_executable(demoRMR
     theme.h theme.cpp
     connectionwindow.h connectionwindow.cpp
     camerawindow.h camerawindow.cpp
+    camera_path.h camera_path.cpp
     gesturecontrolview.h gesturecontrolview.cpp
 )
 

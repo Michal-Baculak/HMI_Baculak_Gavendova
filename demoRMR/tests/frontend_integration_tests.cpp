@@ -2,6 +2,7 @@
 #include "connectionwindow.h"
 #include "camerawindow.h"
 #include "theme.h"
+#include "camera_path.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QDir>
@@ -101,6 +102,83 @@ void testProcessedLidar(MainWindow& window, const QString& output)
         "Navigation reset clears corrected scan points");
 }
 
+navigation::Trajectory cameraFixture(double turn)
+{
+    navigation::Trajectory path;
+    for (int i = 0; i <= 20; ++i) {
+        navigation::RobotState state;
+        const double t = i * 0.1;
+        state.timestamp = t;
+        state.pose.x = std::abs(turn) < 1e-9 ? t : std::sin(turn * t) / turn;
+        state.pose.y = std::abs(turn) < 1e-9 ? 0 : (1 - std::cos(turn * t)) / turn;
+        state.pose.heading = turn * t;
+        path.states.push_back(state);
+    }
+    return path;
+}
+
+void testCameraPrediction(CameraWindow& camera, const QString& output)
+{
+    const QRectF viewport(0, 0, 1020, 700);
+    const auto straight = projectCameraTrack(cameraFixture(0), navigation::Pose2D(), viewport, 0.12);
+    const auto left = projectCameraTrack(cameraFixture(1), navigation::Pose2D(), viewport, 0.12);
+    const auto right = projectCameraTrack(cameraFixture(-1), navigation::Pose2D(), viewport, 0.12);
+    check(straight.left.size() == 21 && left.left.size() == 21, "Project the supplied prediction samples");
+    check(straight.left.back().y() < straight.left.front().y(), "Forward motion recedes up the camera image");
+    check(straight.right.back().x() - straight.left.back().x() < straight.right.front().x() - straight.left.front().x(),
+        "Track width narrows with perspective");
+    const double left_end = (left.left.back().x() + left.right.back().x()) / 2;
+    const double right_end = (right.left.back().x() + right.right.back().x()) / 2;
+    check(left_end < viewport.center().x() && right_end > viewport.center().x(), "Turn directions match robot yaw");
+    check(std::abs(left_end + right_end - 2 * viewport.center().x()) < 1e-8, "Left/right turns mirror consistently");
+    auto transformed = cameraFixture(1);
+    for (auto& state : transformed.states) {
+        const double old_x = state.pose.x;
+        state.pose.x = 10 - state.pose.y;
+        state.pose.y = 20 + old_x;
+        state.pose.heading += 3.14159265358979323846 / 2;
+    }
+    navigation::Pose2D pose;
+    pose.x = 10; pose.y = 20; pose.heading = 3.14159265358979323846 / 2;
+    const auto world = projectCameraTrack(transformed, pose, viewport, 0.12);
+    check(std::abs(world.left.back().x() - left.left.back().x()) < 1e-8 &&
+        std::abs(world.left.back().y() - left.left.back().y()) < 1e-8, "Projection follows current odometry");
+    auto reverse = cameraFixture(0);
+    for (auto& state : reverse.states) state.pose.x = -state.pose.x;
+    check(projectCameraTrack(reverse, navigation::Pose2D(), viewport, 0.12).left.isEmpty(), "Reverse is not a fake forward track");
+    auto rotation = cameraFixture(1);
+    for (auto& state : rotation.states) state.pose.x = state.pose.y = 0;
+    check(projectCameraTrack(rotation, navigation::Pose2D(), viewport, 0.12).left.isEmpty(), "In-place rotation is not forward travel");
+
+    QImage background(800, 600, QImage::Format_RGB32);
+    background.fill(QColor(70, 80, 90));
+    camera.setImage(background);
+    camera.setRobotPose(0, 0, 0);
+    camera.setAppliedVelocity(0.5, 0.5);
+    QWidget* image_view = camera.findChild<QWidget*>("cameraImageView");
+    check(image_view != nullptr, "Camera image renderer is present");
+    camera.clearPrediction();
+    const QImage without = image_view->grab().toImage();
+    PlanningResult plan;
+    plan.assisted = true;
+    plan.plan.status = navigation::PlanStatus::Valid;
+    plan.intent.linear = 0.5;
+    plan.intent.angular = 0.5;
+    plan.plan.trajectory = cameraFixture(1);
+    plan.plan.reference = cameraFixture(0);
+    camera.setPlan(plan);
+    const QImage assisted = image_view->grab().toImage();
+    check(assisted != without, "Camera draws the actual selected prediction");
+    camera.setGestureState(GestureState());
+    check(image_view->grab().toImage() == assisted, "Gesture display cannot overwrite the predicted track");
+    check(camera.grab().save(output + "/camera-prediction.png"), "Save trajectory overlay preview");
+    plan.assisted = false;
+    camera.setPlan(plan);
+    check(image_view->grab().toImage() != assisted, "Manual mode displays its requested arc, not an unexecuted avoidance plan");
+    camera.setAppliedVelocity(0, 0);
+    check(image_view->grab().toImage() == without, "A guarded zero output clears the movement indicator");
+}
+
 template<class T> T* topLevel()
 {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
@@ -159,6 +237,7 @@ int main(int argc, char** argv)
         app.processEvents();
         auto* camera = topLevel<CameraWindow>();
         check(camera && camera->isVisible() && !window.isVisible(), "Camera button changes frontend screens");
+        testCameraPrediction(*camera, output);
         check(camera->grab().save(output + "/camera-pink.png"), "Save camera preview");
         camera->close();
         app.processEvents();
