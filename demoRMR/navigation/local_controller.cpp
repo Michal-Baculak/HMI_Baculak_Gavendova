@@ -116,19 +116,28 @@ VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimit
     return result;
 }
 
-bool motionOverspeed(const RobotState& state, const MotionLimits& limits)
+VelocityCommand rampCommand(const VelocityCommand& previous, const VelocityCommand& target,
+    const MotionLimits& limits, double dt)
 {
-    return !std::isfinite(state.linear_velocity) || !std::isfinite(state.angular_velocity) ||
-        state.linear_velocity > limits.max_forward + 1e-6 || state.linear_velocity < -limits.max_reverse - 1e-6 ||
-        std::abs(state.angular_velocity) > limits.max_angular + 1e-6;
+    if (!validLimits(limits) || !std::isfinite(dt) || dt <= 0 ||
+        !std::isfinite(previous.linear) || !std::isfinite(previous.angular) ||
+        !std::isfinite(target.linear) || !std::isfinite(target.angular)) return VelocityCommand();
+    const VelocityCommand bounded = boundedCommand(target, limits);
+    const bool braking = previous.linear * bounded.linear < 0 ||
+        std::abs(bounded.linear) < std::abs(previous.linear);
+    const double rate = braking ? limits.braking : limits.acceleration;
+    VelocityCommand result;
+    result.linear = previous.linear + clamp(bounded.linear - previous.linear, -rate * dt, rate * dt);
+    result.angular = previous.angular + clamp(bounded.angular - previous.angular,
+        -limits.angular_acceleration * dt, limits.angular_acceleration * dt);
+    return boundedCommand(result, limits);
 }
 
 VelocityCommand controllerSetpoint(const RobotState& state, const VelocityCommand& intent,
-    const ControllerResult& result, const MotionLimits& limits, bool& stopping_for_overspeed)
+    const ControllerResult& result, const MotionLimits& limits)
 {
-    if (motionOverspeed(state, limits)) stopping_for_overspeed = true;
-    else if (std::abs(state.linear_velocity) <= 0.02 && std::abs(state.angular_velocity) <= 0.05) stopping_for_overspeed = false;
-    if (result.plan.status != PlanStatus::Valid || stopping_for_overspeed ||
+    if (!std::isfinite(state.linear_velocity) || !std::isfinite(state.angular_velocity) ||
+        result.plan.status != PlanStatus::Valid ||
         (std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6)) return VelocityCommand();
     return boundedCommand(inPlaceSteering(state, intent, result.command), limits);
 }

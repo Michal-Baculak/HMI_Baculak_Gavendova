@@ -121,9 +121,13 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
         candidate.controls = controls;
         candidate.path.states.reserve(steps + 1);
         candidate.path.states.push_back(state);
+        VelocityCommand previous_control = applied_;
         for (int i = 0; i < steps; ++i) {
             const RobotState& current = candidate.path.states.back();
-            const VelocityCommand control = inPlaceSteering(current, intent, controls[i]);
+            VelocityCommand control = inPlaceSteering(current, intent, controls[i]);
+            if (has_applied_ && !released) {
+                control = rampCommand(previous_control, control, limits, i == 0 ? control_dt : step);
+            }
             candidate.controls[i] = control;
             const RobotState next = advanceMotion(current, control, limits, step);
             const double speed = std::max(std::abs(current.linear_velocity), std::abs(next.linear_velocity));
@@ -141,6 +145,7 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
                 config_.speed_weight * dv * dv + config_.cost_weight * map.costAt(next.pose.x, next.pose.y) +
                 config_.smooth_weight * (change_v * change_v + change_w * change_w));
             candidate.path.states.push_back(next);
+            previous_control = control;
         }
         const Pose2D projected = trajectoryPoseAt(candidate.path, config_.pose_lookahead);
         const double dx = projected.x - result.requested_pose.x;

@@ -46,8 +46,20 @@ These are outgoing API setpoints, not acknowledgements that the robot applied th
 or packet-quantized wheel velocities. Odometry supplies the measured response.
 New sessions mark `command_semantics` as `velocity_setpoint`: MPPI's command is
 the first selected sequence target, rather than an acceleration-limited predicted
-velocity. Safety rejection and overspeed stops still override it; inspect decisions.
+velocity. Safety rejection and stale-sensor stops still override it; inspect decisions.
 
 Logs omit lidar/costmaps and sampled MPPI candidate clouds to keep the recording
 small. Recording is bounded to 512 queued records; overflow warns and drops data.
 No automatic file deletion is performed. Logs are ignored by Git.
+# Control timing diagnostics
+
+`control_timing` records link to `plan_id` and report the odometry age before
+planning and at execution, lidar age, total planning/log preparation time,
+odometry queue delay, and the last map build duration (all in milliseconds).
+Odometry records also include `queue_ms` and `map_build_ms`. Queue delay starts
+at the host telemetry callback; it does not measure network transit time.
+
+Snapshots are published under a separate short lock, without waiting for MPPI's
+control lock. Execution reloads fresh odometry and the costmap after planning;
+the original plan state remains in the log for prediction comparisons. The 150 ms
+odometry freshness limit is unchanged.

@@ -26,7 +26,6 @@ Q_DECLARE_METATYPE(cv::Mat)
 #ifndef DISABLE_SKELETON
 Q_DECLARE_METATYPE(skeleton)
 #endif
-Q_DECLARE_METATYPE(LaserMeasurement)
 class robot : public QObject
 {
     Q_OBJECT
@@ -77,6 +76,7 @@ signals:
 void publishSkeleton(const skeleton &skeledata);
 #endif
 private:
+    friend struct RobotSnapshotTestAccess;
 
     Controller controller;
     NavigationLog navigation_log_;
@@ -84,10 +84,11 @@ private:
     quint64 command_plan_id_ = 0;
     double logged_odometry_time_ = -1;
     std::mutex control_mutex_;
+    // Snapshot publication must never wait for the controller computation.
+    std::mutex snapshot_mutex_;
     bool gesture_control_enabled_ = true;
     bool joystick_control_ = false;
     bool assisted_control_enabled_ = false;
-    bool stopping_for_overspeed_ = false;
     bool planning_busy_ = false;
     bool received_robot_data_ = false;
     bool shutting_down_ = false;
@@ -97,12 +98,15 @@ private:
     std::unique_ptr<navigation::LocalController> local_controller_;
     NavigationSnapshot navigation_snapshot_;
     navigation::VelocityCommand last_intent_;
+    navigation::VelocityCommand last_applied_command_;
     std::chrono::steady_clock::time_point last_robot_received_;
     std::chrono::steady_clock::time_point last_gesture_received_;
     std::chrono::steady_clock::time_point last_joystick_received_;
     std::chrono::steady_clock::time_point last_planning_request_;
     std::chrono::steady_clock::time_point last_control_status_;
     navigation::MotionLimits motionLimits() const;
+    NavigationSnapshot navigationSnapshot();
+    void acceptNavigationSnapshot(const NavigationSnapshot& snapshot);
     void acceptPlan(const PlanningResult& result);
     navigation::VelocityCommand assistedCommand(const navigation::VelocityCommand& intent,
         const navigation::MotionLimits& limits, double dt,

@@ -75,6 +75,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
 
 void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
 {
+    const auto processing_started = std::chrono::steady_clock::now();
     navigation::WheelSample sample;
     sample.timestamp = clock_.toSeconds(data.synctimestamp);
     sample.left_encoder = data.EncoderLeft;
@@ -93,6 +94,8 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
     if (had_previous) robot_interval_ = sample.timestamp - previous_time;
     snapshot_.state = odometry_.state();
     snapshot_.robot_received = receiveTime(received_ns);
+    snapshot_.odometry_queue_ms = std::chrono::duration<double, std::milli>(
+        processing_started - snapshot_.robot_received).count();
     snapshot_.has_odometry = true;
     emit snapshotReady(snapshot_);
     const navigation::Pose2D& pose = odometry_.state().pose;
@@ -187,10 +190,13 @@ void NavigationWorker::processPendingScans()
                 frame.raw_points.push_back(point);
             }
             last_published_time_ = frame.timestamp;
+            const auto map_started = std::chrono::steady_clock::now();
             mapper_.integrate(frame.corrected, odometry_.state().pose);
             frame.map = mapper_.snapshot();
             frame.costmap = costmap_builder_.build(frame.map);
             snapshot_.costmap = std::make_shared<const navigation::Costmap>(frame.costmap);
+            snapshot_.map_build_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - map_started).count();
             snapshot_.lidar_received = item->received;
             emit snapshotReady(snapshot_);
             emit lidarReady(frame);

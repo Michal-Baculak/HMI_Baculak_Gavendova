@@ -66,6 +66,21 @@ at every prediction step. Unknown, outside-map and hard-inflated space stay forb
 Soft recovery permits only non-increasing cost at up to 0.15 m/s in the requested
 translation direction; the common final guard applies the same recovery rule.
 
+Live assisted output ramps from the last command actually sent, using the control
+timestep and configured acceleration, braking and angular acceleration. It never
+restarts the ramp from delayed odometry. MPPI receives that command through
+`setAppliedCommand` and applies the same ramp to candidate controls (the first
+interval uses the control timestep). Logged controls therefore include the ramp.
+The final collision guard checks the ramped output. Release, invalid plans,
+and guard rejection still send immediate zero and update the ramp anchor.
+Standalone MPPI callers should supply applied-command feedback to model this ramp.
+
+Snapshot publication uses its own short-held mutex and does not wait for live
+controller computation. After planning, execution reloads the newest snapshot
+and checks freshness and collision safety against that state and map. Controller
+ownership and transport output remain serialized by the control mutex. Timing
+records distinguish odometry queue delay from map-build and controller time.
+
 Controller classes are single-owner and not internally thread safe. `reset()` drops
 MPPI's nominal sequence and resets its random seed; it is a no-op for DWA. The app
 resets on mode/source changes, release/reversal, settings/map changes, limit changes,
@@ -80,9 +95,9 @@ Releasing both axes sends a zero velocity request directly, rather than deriving
 another nonzero ramp step from delayed measured velocity. Physical stopping still
 depends on the robot's braking response.
 
-Measured linear or angular overspeed requests zero and resets controller memory.
-The stop remains active until measured translation is at most 0.02 m/s and yaw is
-at most 0.05 rad/s; merely dropping below the maximum speed does not resume control.
+Measured overspeed does not latch a stop. Outgoing velocity targets are clamped
+and ramped to configured limits while prediction retains actual measured velocity.
+Nonfinite measured velocities still request zero.
 Rejected or unavailable plans and failed final guards also request zero, rather
 than sending a nonzero braking step rebuilt from odometry. The final transport
 entry independently clamps finite setpoints to current limits; nonfinite values

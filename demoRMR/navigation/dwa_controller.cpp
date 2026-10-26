@@ -100,6 +100,17 @@ DwaResult DwaController::compute(const RobotState& state, const VelocityCommand&
         turns = samples(std::max(-limits.max_angular, state.angular_velocity - limits.angular_acceleration * control_dt),
             std::min(limits.max_angular, state.angular_velocity + limits.angular_acceleration * control_dt),
             config_.angular_samples, intent.angular, state.angular_velocity);
+        // Outside the model's limits, a measured-velocity window can trap the
+        // target in the old motion. Sample bounded targets; rollouts still
+        // start from actual odometry and model the deceleration.
+        if (state.linear_velocity > limits.max_forward || state.linear_velocity < -limits.max_reverse) {
+            speeds = samples(std::min(0.0, requested_speed), std::max(0.0, requested_speed),
+                config_.linear_samples, requested_speed, 0);
+        }
+        if (std::abs(state.angular_velocity) > limits.max_angular) {
+            turns = samples(-limits.max_angular, limits.max_angular,
+                config_.angular_samples, intent.angular, 0);
+        }
     }
     double best_score = std::numeric_limits<double>::infinity();
     if (result.recovering ? recoveryBrake(state, map, limits, policy_) : canBrake(state, map, limits, policy_)) {

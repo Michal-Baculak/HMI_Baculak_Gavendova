@@ -171,14 +171,13 @@ void testWall()
     double deviation = 0;
     double progress = 0;
     int mean_fallbacks = 0;
-    bool stopping_for_overspeed = false;
     for (int i = 0; i < 120; ++i) {
         const ControllerResult result = controller.compute(state, intent, limits(), map, 0.1);
         mean_fallbacks += result.used_safe_sample;
         for (const RobotState& point : result.plan.trajectory.states) {
             check(admissible(point, map, policy) && canBrake(point, map, limits(), policy), "Selected mean or sample remains safe");
         }
-        VelocityCommand command = controllerSetpoint(state, intent, result, limits(), stopping_for_overspeed);
+        VelocityCommand command = controllerSetpoint(state, intent, result, limits());
         if (!safeCommand(state, command, map, limits(), policy, 0.2)) {
             command = VelocityCommand();
             controller.reset();

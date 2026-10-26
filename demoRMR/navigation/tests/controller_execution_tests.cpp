@@ -53,36 +53,21 @@ void testCapturedSpin(ControllerKind kind)
     VelocityCommand intent;
     intent.linear = 0.3;
     intent.angular = 0.5;
-    bool stopping_for_overspeed = false;
     const ControllerResult initial = controller->compute(actual, intent, limits, map, 0.03);
-    const VelocityCommand stopped = controllerSetpoint(actual, intent, initial, limits, stopping_for_overspeed);
-    check(stopped.linear == 0 && stopped.angular == 0, "Captured overspeed must request zero, not repeat the spin");
+    const VelocityCommand initial_command = controllerSetpoint(actual, intent, initial, limits);
+    check(std::abs(initial_command.linear) <= limits.max_forward &&
+        std::abs(initial_command.angular) <= limits.max_angular, "Captured spin produces bounded targets");
     if (!initial.plan.trajectory.states.empty()) {
         check(initial.plan.trajectory.states.front().angular_velocity == actual.angular_velocity,
             "Prediction must retain the true overspeed measurement");
     }
-    // Repeated stale overspeed readings must never recreate a nonzero brake ramp.
-    for (int i = 0; i < 10; ++i) {
-        const auto command = controllerSetpoint(actual, intent, initial, limits, stopping_for_overspeed);
-        check(command.linear == 0 && command.angular == 0, "Frozen measurements cannot sustain commands");
-    }
-    RobotState still_moving = actual;
-    still_moving.linear_velocity = 0.1;
-    still_moving.angular_velocity = -1;
-    const auto latched = controllerSetpoint(still_moving, intent, initial, limits, stopping_for_overspeed);
-    check(stopping_for_overspeed && latched.linear == 0 && latched.angular == 0,
-        "Dropping below the limit must not clear the stop before near-zero motion");
     std::deque<RobotState> measurements(3, actual);
     for (int i = 0; i < 100; ++i) {
         const RobotState measured = measurements.front();
         const auto result = controller->compute(measured, intent, limits, map, 0.03);
-        auto command = controllerSetpoint(measured, intent, result, limits, stopping_for_overspeed);
+        auto command = controllerSetpoint(measured, intent, result, limits);
         if (!safeCommand(measured, command, map, limits, PlannerConfig(), 0.2)) command = VelocityCommand();
         check(std::abs(command.linear) <= 1 && std::abs(command.angular) <= 1.5, "Every outgoing setpoint obeys limits");
-        if (stopping_for_overspeed) {
-            check(command.linear == 0 && command.angular == 0, "Overspeed always requests stop");
-            controller->reset();
-        }
         actual = plantStep(actual, command, 0.03);
         measurements.pop_front();
         measurements.push_back(actual);
@@ -90,13 +75,72 @@ void testCapturedSpin(ControllerKind kind)
     }
     check(actual.linear_velocity > 0.05 && actual.angular_velocity > 0, "Requested forward turn resumes");
     const auto result = controller->compute(measurements.front(), VelocityCommand(), limits, map, 0.03);
-    const auto released = controllerSetpoint(measurements.front(), VelocityCommand(), result, limits, stopping_for_overspeed);
+    const auto released = controllerSetpoint(measurements.front(), VelocityCommand(), result, limits);
     check(released.linear == 0 && released.angular == 0, "Release bypasses measured-velocity ramps");
+}
+
+void testCommandRamp()
+{
+    MotionLimits limits;
+    VelocityCommand previous;
+    VelocityCommand target;
+    target.linear = 0.8;
+    target.angular = -1.0;
+    for (double dt : {0.015, 0.03, 0.06, 0.02}) {
+        const auto next = rampCommand(previous, target, limits, dt);
+        check(std::abs(next.linear - previous.linear - limits.acceleration * dt) < 1e-9,
+            "Linear ramp uses elapsed command time");
+        check(std::abs(next.angular - previous.angular + limits.angular_acceleration * dt) < 1e-9,
+            "Yaw ramp uses elapsed command time");
+        previous = next;
+    }
+    target.linear = -0.8;
+    const auto reversing = rampCommand(previous, target, limits, 0.03);
+    check(std::abs(previous.linear - reversing.linear - limits.braking * 0.03) < 1e-9,
+        "Direction reversal first uses braking rate");
+
+    MppiConfig config;
+    config.samples = 32;
+    config.time_budget_ms = 0;
+    MppiController controller(config);
+    RobotState stale; // Deliberately frozen odometry: output must still progress.
+    const auto map = openMap();
+    previous = VelocityCommand();
+    target.linear = 0.8;
+    target.angular = 0.5;
+    for (int i = 0; i < 12; ++i) {
+        controller.setAppliedCommand(previous);
+        const auto result = controller.compute(stale, target, limits, map, 0.03);
+        check(result.plan.status == PlanStatus::Valid, "Ramped MPPI has a valid open-space prediction");
+        check(std::abs(result.command.linear - previous.linear) <= limits.braking * 0.03 + 1e-9,
+            "MPPI first target respects the command ramp");
+        check(std::abs(result.command.angular - previous.angular) <= limits.angular_acceleration * 0.03 + 1e-9,
+            "MPPI first yaw target respects the command ramp");
+        for (std::size_t k = 0; k < result.controls.size(); ++k) {
+            const auto before = k == 0 ? previous : result.controls[k - 1];
+            const auto expected = rampCommand(before, result.controls[k], limits, k == 0 ? 0.03 : 0.1);
+            check(std::abs(expected.linear - result.controls[k].linear) < 1e-9 &&
+                std::abs(expected.angular - result.controls[k].angular) < 1e-9,
+                "Entire predicted control sequence respects the execution ramp");
+        }
+        previous = result.command;
+    }
+    check(previous.linear > limits.acceleration * 0.03 * 2,
+        "Frozen odometry cannot repeatedly restart the command ramp");
+    controller.setAppliedCommand(previous);
+    const auto released = controller.compute(stale, VelocityCommand(), limits, map, 0.03);
+    check(released.command.linear == 0 && released.command.angular == 0, "Release bypasses the output ramp");
+    controller.reset();
+    controller.setAppliedCommand(VelocityCommand());
+    const auto restarted = controller.compute(stale, target, limits, map, 0.03);
+    check(restarted.command.linear <= limits.acceleration * 0.03 + 1e-9,
+        "A sent stop resets the ramp anchor on restart");
 }
 
 int main()
 {
     try {
+        testCommandRamp();
         MotionLimits limits;
         VelocityCommand excessive;
         excessive.linear = 12;
@@ -106,11 +150,32 @@ int main()
         excessive.angular = std::numeric_limits<double>::quiet_NaN();
         const auto invalid = boundedCommand(excessive, limits);
         check(invalid.linear == 0 && invalid.angular == 0, "Nonfinite outputs stop both axes");
-        RobotState overspeed;
-        overspeed.linear_velocity = 1.2;
-        check(motionOverspeed(overspeed, limits), "Linear overspeed detection");
-        overspeed.linear_velocity = -1.2;
-        check(motionOverspeed(overspeed, limits), "Reverse overspeed detection");
+        ControllerResult selected;
+        selected.plan.status = PlanStatus::Valid;
+        selected.command.linear = 12;
+        selected.command.angular = -4;
+        VelocityCommand intent;
+        intent.linear = 0.8;
+        intent.angular = -0.5;
+        for (double measured_speed : {1.008, 1.2, -1.2, 0.3}) {
+            RobotState measured;
+            measured.linear_velocity = measured_speed;
+            measured.angular_velocity = 1.6;
+            const auto command = controllerSetpoint(measured, intent, selected, limits);
+            check(command.linear == limits.max_forward && command.angular == -limits.max_angular,
+                "Overspeed measurements clamp targets without a stop latch");
+        }
+        RobotState measured;
+        measured.linear_velocity = 1.008;
+        const auto released = controllerSetpoint(measured, VelocityCommand(), selected, limits);
+        check(released.linear == 0 && released.angular == 0, "Release still stops during overspeed");
+        selected.plan.status = PlanStatus::Blocked;
+        const auto blocked = controllerSetpoint(measured, intent, selected, limits);
+        check(blocked.linear == 0 && blocked.angular == 0, "Blocked plans still stop during overspeed");
+        selected.plan.status = PlanStatus::Valid;
+        measured.linear_velocity = std::numeric_limits<double>::quiet_NaN();
+        const auto invalid_state = controllerSetpoint(measured, intent, selected, limits);
+        check(invalid_state.linear == 0 && invalid_state.angular == 0, "Nonfinite odometry still stops");
         testCapturedSpin(ControllerKind::Dwa);
         testCapturedSpin(ControllerKind::Mppi);
         std::cout << "Captured overspeed, delayed odometry, independent plant, bounds and release checks passed\n";

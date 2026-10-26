@@ -61,6 +61,8 @@ struct NavigationSnapshot {
     std::chrono::steady_clock::time_point lidar_received;
     quint64 generation = 0;
     bool has_odometry = false;
+    double odometry_queue_ms = 0;
+    double map_build_ms = 0;
 };
 
 struct LidarFrame {
@@ -73,6 +75,7 @@ struct LidarFrame {
 };
 
 Q_DECLARE_METATYPE(TKobukiData)
+Q_DECLARE_METATYPE(LaserMeasurement)
 Q_DECLARE_METATYPE(NavigationSettings)
 Q_DECLARE_METATYPE(LidarFrame)
 Q_DECLARE_METATYPE(NavigationSnapshot)

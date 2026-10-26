@@ -60,16 +60,7 @@ robot::robot(QObject *parent) : QObject(parent)
     connect(navigation, &NavigationWorker::displayReset, this, &robot::resetLidarDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::mapCleared, this, &robot::resetMapDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::snapshotReady, this, [this](const NavigationSnapshot& snapshot) {
-        std::lock_guard<std::mutex> lock(control_mutex_);
-        if (snapshot.generation == expected_navigation_generation_) {
-            navigation_snapshot_ = snapshot;
-            if (snapshot.has_odometry && snapshot.state.timestamp != logged_odometry_time_) {
-                logged_odometry_time_ = snapshot.state.timestamp;
-                const double received = std::chrono::duration<double>(snapshot.robot_received.time_since_epoch()).count();
-                navigation_log_.write({{"type", "odometry"}, {"state", loggedState(snapshot.state)},
-                    {"received_time", received}, {"generation", double(snapshot.generation)}});
-            }
-        }
+        acceptNavigationSnapshot(snapshot);
     }, Qt::DirectConnection);
     navigation_thread_.setObjectName("Navigation");
     navigation_thread_.start();
@@ -123,7 +114,10 @@ void robot::configureNavigation(const NavigationSettings& settings)
         local_controller_ = std::move(selected);
         ++expected_navigation_generation_;
         ++control_epoch_;
-        navigation_snapshot_ = NavigationSnapshot();
+        {
+            std::lock_guard<std::mutex> snapshot_lock(snapshot_mutex_);
+            navigation_snapshot_ = NavigationSnapshot();
+        }
     }
     emit navigationSettingsInput(settings);
 }
@@ -134,7 +128,10 @@ void robot::clearNavigationMap()
         std::lock_guard<std::mutex> lock(control_mutex_);
         ++expected_navigation_generation_;
         ++control_epoch_;
-        navigation_snapshot_ = NavigationSnapshot();
+        {
+            std::lock_guard<std::mutex> snapshot_lock(snapshot_mutex_);
+            navigation_snapshot_ = NavigationSnapshot();
+        }
         local_controller_->reset();
     }
     emit navigationMapClearInput();
@@ -209,6 +206,29 @@ navigation::MotionLimits robot::motionLimits() const
     return limits;
 }
 
+void robot::acceptNavigationSnapshot(const NavigationSnapshot& snapshot)
+{
+    {
+        std::lock_guard<std::mutex> lock(snapshot_mutex_);
+        navigation_snapshot_ = snapshot;
+    }
+    // This callback runs only on the navigation thread. Logging stays outside
+    // the snapshot lock and never waits for a planning/control lock.
+    if (snapshot.has_odometry && snapshot.state.timestamp != logged_odometry_time_) {
+        logged_odometry_time_ = snapshot.state.timestamp;
+        const double received = std::chrono::duration<double>(snapshot.robot_received.time_since_epoch()).count();
+        navigation_log_.write({{"type", "odometry"}, {"state", loggedState(snapshot.state)},
+            {"received_time", received}, {"generation", double(snapshot.generation)},
+            {"queue_ms", snapshot.odometry_queue_ms}, {"map_build_ms", snapshot.map_build_ms}});
+    }
+}
+
+NavigationSnapshot robot::navigationSnapshot()
+{
+    std::lock_guard<std::mutex> lock(snapshot_mutex_);
+    return navigation_snapshot_;
+}
+
 void robot::acceptPlan(const PlanningResult& result)
 {
     {
@@ -224,7 +244,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     const navigation::MotionLimits& limits, double dt,
     std::chrono::steady_clock::time_point now, QString& status)
 {
-    const NavigationSnapshot& snapshot = navigation_snapshot_;
+    const NavigationSnapshot snapshot = navigationSnapshot();
     const navigation::PlannerConfig& config = navigation_settings_.planner;
     navigation::VelocityCommand command;
     if (!snapshot.has_odometry || !snapshot.costmap || snapshot.generation != expected_navigation_generation_) {
@@ -241,6 +261,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         return command;
     }
     const bool released = std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6;
+    local_controller_->setAppliedCommand(last_applied_command_);
     const navigation::ControllerResult selected = local_controller_->compute(
         snapshot.state, intent, limits, *snapshot.costmap, dt);
     command_plan_id_ = ++logged_plan_id_;
@@ -262,8 +283,20 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
             limits.acceleration, limits.braking, limits.angular_acceleration}},
         {"budget_hit", selected.budget_hit}, {"safe_sample", selected.used_safe_sample}});
     const double computation_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count();
-    if (odom_age + computation_time > std::min(0.15, config.max_sensor_age) ||
-        lidar_age + computation_time > config.max_sensor_age) {
+    // Fresh snapshots can arrive during planning. Validate execution against the
+    // newest state/map, while the plan log retains its original prediction input.
+    const NavigationSnapshot latest = navigationSnapshot();
+    const auto checked_at = std::chrono::steady_clock::now();
+    const double execution_odom_age = std::chrono::duration<double>(checked_at - latest.robot_received).count();
+    const double execution_lidar_age = std::chrono::duration<double>(checked_at - latest.lidar_received).count();
+    navigation_log_.write({{"type", "control_timing"}, {"plan_id", double(command_plan_id_)},
+        {"initial_odom_age_ms", odom_age * 1000}, {"execution_odom_age_ms", execution_odom_age * 1000},
+        {"execution_lidar_age_ms", execution_lidar_age * 1000}, {"compute_total_ms", computation_time * 1000},
+        {"odometry_queue_ms", latest.odometry_queue_ms}, {"map_build_ms", latest.map_build_ms}});
+    if (!latest.has_odometry || !latest.costmap || latest.generation != expected_navigation_generation_ ||
+        execution_odom_age > std::min(0.15, config.max_sensor_age) ||
+        execution_lidar_age > config.max_sensor_age ||
+        latest.state.timestamp - latest.costmap->timestamp > config.max_sensor_age) {
         local_controller_->reset();
         status = "Assisted: stop requested, sensors became stale during calculation";
         return command;
@@ -287,28 +320,28 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     // A released control requests a firmware stop. Rebuilding a small braking
     // step from measured velocity on every callback can keep requesting motion
     // while delayed odometry still reports the previous velocity.
-    command = navigation::controllerSetpoint(snapshot.state, intent, selected, limits, stopping_for_overspeed_);
+    command = navigation::controllerSetpoint(latest.state, intent, selected, limits);
     if (released) {
         local_controller_->reset();
         return navigation::VelocityCommand();
     }
-    if (stopping_for_overspeed_) {
-        local_controller_->reset();
-        status = "Assisted: stopping after overspeed; waiting for near-zero odometry";
-    } else if (command.angular != selected.command.angular) {
+    if (command.angular != selected.command.angular) {
         local_controller_->reset();
     }
-    const double reaction = config.command_latency + odom_age + computation_time + dt;
+    if (selected.plan.status == navigation::PlanStatus::Valid) {
+        command = navigation::rampCommand(last_applied_command_, command, limits, dt);
+    }
+    const double reaction = config.command_latency + execution_odom_age + dt;
     const bool allowed = selected.recovering && selected.plan.status == navigation::PlanStatus::Valid ?
-        navigation::safeRecoveryCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction) :
-        navigation::safeCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction);
+        navigation::safeRecoveryCommand(latest.state, command, *latest.costmap, limits, config, reaction) :
+        navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction);
     if (!allowed) {
         local_controller_->reset();
         command = navigation::VelocityCommand();
         status = "Assisted: stop requested; final cost/collision check rejected velocity setpoint";
-        if (!navigation::safeCommand(snapshot.state, command, *snapshot.costmap, limits, config, reaction, true)) {
+        if (!navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction, true)) {
             command = navigation::VelocityCommand();
-            status = snapshot.costmap->costAt(snapshot.state.pose.x, snapshot.state.pose.y) >= 1.0f ?
+            status = latest.costmap->costAt(latest.state.pose.x, latest.state.pose.y) >= 1.0f ?
                 "Assisted: stop requested; current footprint is in hard inflation or unknown space" :
                 "Assisted: stop requested; no verified collision-free braking continuation";
         }
@@ -346,6 +379,7 @@ void robot::setSpeed(double forw, double rots)
     forw = bounded.linear * M_TO_MM;
     rots = bounded.angular;
     robotCom.setVelocity(forw, rots);
+    last_applied_command_ = bounded;
     emit publishAppliedVelocity(forw / M_TO_MM, rots);
     navigation_log_.write({{"type", "command"}, {"plan_id", double(command_plan_id_)},
         {"v", forw / M_TO_MM}, {"w", rots}});
@@ -399,7 +433,7 @@ int robot::processThisRobot(TKobukiData robotdata)
         }
         last_intent_ = intent;
 
-        const NavigationSnapshot& snapshot = navigation_snapshot_;
+        const NavigationSnapshot snapshot = navigationSnapshot();
         const double odom_age = std::chrono::duration<double>(now - snapshot.robot_received).count();
         const double lidar_age = std::chrono::duration<double>(now - snapshot.lidar_received).count();
         if (!assisted_control_enabled_ && !planning_busy_ && snapshot.has_odometry && snapshot.costmap &&

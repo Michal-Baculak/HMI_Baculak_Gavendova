@@ -207,7 +207,6 @@ void testClosedLoop(double dt)
     double progress = 0;
     double max_ms = 0;
     int guard_brakes = 0;
-    bool stopping_for_overspeed = false;
     for (int i = 0; i < static_cast<int>(15 / dt); ++i) {
         const DwaResult selected = controller.compute(state, intent, limits(), map, dt);
         max_ms = std::max(max_ms, selected.plan.milliseconds);
@@ -215,7 +214,7 @@ void testClosedLoop(double dt)
             check(admissible(sample, map, policy), "DWA obeys cost limit even at zero cost weight");
             check(canBrake(sample, map, limits(), policy), "Selected rollout can brake");
         }
-        VelocityCommand command = controllerSetpoint(state, intent, selected, limits(), stopping_for_overspeed);
+        VelocityCommand command = controllerSetpoint(state, intent, selected, limits());
         if (!safeCommand(state, command, map, limits(), policy, policy.command_latency + dt)) {
             command = VelocityCommand();
             if (!safeCommand(state, command, map, limits(), policy, policy.command_latency + dt, true)) {
