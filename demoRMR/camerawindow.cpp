@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QDateTime>
 #include <QTimer>
+#include <QtMath>
 #include <QVBoxLayout>
 #include <math.h>
 
@@ -20,8 +21,12 @@ namespace {
 const double kMinValidMm   = 130.0;   // blizke body ignorujeme
 const double kWarnMm       = 600.0;   // < 60 cm varovanie
 const double kStopMm       = 300.0;   // < 30 cm nebezpecenstvo
-const double kRingMm       = 1000.0;  // prekazky mimo zorneho pola indikujeme do 1 m
-const double kCamHalfFov   = 30.0;    // polovica horizontalneho zorneho pola kamery (stupne)
+
+const double kLidarHeightCm  = 21.0;    // Z   - vyska lidaru nad zemou
+const double kCameraHeightCm = 11.5;    // Y_D - vyska kamery nad zemou
+const double kCameraOffsetCm = -14.5;   // Z_D - posun kamery voci lidaru v smere jazdy
+const double kCameraHFovDeg  = 64.0;    // horizontalne zorne pole kamery
+const double kMinDepthCm     = 5.0;     // body blizsie ako toto pred kamerou nepremietame
 const int    kSectorDeg    = 10;      // sirka sektora pre indikaciu
 const int    kSectors      = 360 / kSectorDeg;
 
@@ -43,26 +48,34 @@ private:
     QVector<qint64> m_since;
 };
 
-double signedAngle(double a) { return a > 180.0 ? a - 360.0 : a; }
-
-/// minimalna vzdialenost v kazdom 10-stupnovom sektore (-1 = nic)
-QVector<double> sectorMin(const QVector<ScanPoint> &scan)
+QVector<ScanPoint> sectorNearest(const QVector<ScanPoint> &scan)
 {
-    QVector<double> m(kSectors, -1.0);
+    QVector<ScanPoint> m(kSectors, ScanPoint{0.0, -1.0});
     for (const ScanPoint &p : scan) {
         if (p.distMm < kMinValidMm) continue;
         double a = fmod(p.angleDeg, 360.0);
         if (a < 0) a += 360.0;
-        int s = static_cast<int>(a / kSectorDeg) % kSectors;
-        if (m[s] < 0 || p.distMm < m[s]) m[s] = p.distMm;
+        const int s = static_cast<int>(a / kSectorDeg) % kSectors;
+        if (m[s].distMm < 0 || p.distMm < m[s].distMm) m[s] = p;
     }
     return m;
 }
 
-/// sektor je v zornom poli kamery? (stred sektora v +-kCamHalfFov)
-bool inFov(int sector)
+bool projectLidarPoint(const ScanPoint &pt, const QSize &img, QPointF *out)
 {
-    return fabs(signedAngle(sector * kSectorDeg + kSectorDeg / 2.0)) <= kCamHalfFov;
+    const double D     = pt.distMm / 10.0;
+    const double alpha = qDegreesToRadians(-pt.angleDeg);
+    const double X     = D * cos(alpha);
+    const double Y     = D * sin(alpha);
+    const double depth = X + kCameraOffsetCm;
+    if (depth < kMinDepthCm) return false;
+
+    const double f = (img.width() / 2.0) / tan(qDegreesToRadians(kCameraHFovDeg / 2.0));
+    const double u = img.width() / 2.0 - f * Y / depth;
+    const double v = img.height() / 2.0 + f * (-kLidarHeightCm + kCameraHeightCm) / depth;
+    if (u < 0.0 || u >= img.width()) return false;
+    *out = QPointF(u, v);
+    return true;
 }
 }
 
@@ -76,6 +89,7 @@ public:
         setMinimumSize(320, 240);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         m_hold = LevelHold(kSectors);
+        m_rep = QVector<ScanPoint>(kSectors, ScanPoint{0.0, -1.0});
         auto *t = new QTimer(this);
         QObject::connect(t, &QTimer::timeout, this, [this]() {
             if (m_scanAge.isValid() && m_scanAge.elapsed() > 1500)
@@ -89,9 +103,12 @@ public:
     void setImage(const QImage &img) { m_img = img; m_age.restart(); update(); }
     void setScan(const QVector<ScanPoint> &scan)
     {
-        const QVector<double> raw = sectorMin(scan);
-        for (int s = 0; s < kSectors; ++s)
-            m_hold.update(s, levelFor(s, raw[s]));
+        const QVector<ScanPoint> nearest = sectorNearest(scan);
+        for (int s = 0; s < kSectors; ++s) {
+            if (nearest[s].distMm >= 0)
+                m_rep[s] = nearest[s];
+            m_hold.update(s, levelFor(nearest[s].distMm));
+        }
         m_scanAge.restart();
         update();
     }
@@ -141,22 +158,27 @@ protected:
         const bool has = !m_img.isNull();
         const bool stale = has && (!m_age.isValid() || m_age.elapsed() > 2000);
         const QRect target = rect();
+        const QSize imgSize = has ? m_img.size() : QSize(640, 480);
+        const int cut = has ? qMax(2, imgSize.height() / 100) : 0;
+        const QRect src(cut, cut, imgSize.width() - 2 * cut, imgSize.height() - 2 * cut);
+        QSize s = src.size();
+        s.scale(target.size(), Qt::KeepAspectRatioByExpanding);
+        QRect t(QPoint(0, 0), s);
+        t.moveCenter(target.center());
         if (has) {
-            const int cut = qMax(2, m_img.height() / 100);
-            const QRect src(cut, cut, m_img.width() - 2 * cut, m_img.height() - 2 * cut);
-            QSize s = src.size();
-            s.scale(target.size(), Qt::KeepAspectRatioByExpanding);
-            QRect t(QPoint(0, 0), s);
-            t.moveCenter(target.center());
             p.drawImage(t, m_img, src);
             if (stale)
                 p.fillRect(target, QColor(0, 0, 0, 140));
         }
 
+        QTransform imgToWidget;
+        imgToWidget.translate(t.left() - src.left() * t.width() / double(src.width()),
+                              t.top()  - src.top()  * t.height() / double(src.height()));
+        imgToWidget.scale(t.width() / double(src.width()), t.height() / double(src.height()));
+
         p.save();
         p.setClipRect(target);
-        drawRing(p, target, c);
-        drawObstacles(p, target, c);
+        drawObstacles(p, target, imgSize, imgToWidget, c);
         drawTrack(p, target, c);
         drawSkeleton(p, target, c);
         p.restore();
@@ -177,26 +199,41 @@ protected:
     }
 
 private:
-    static int levelFor(int sector, double d)
+    /// 0 = nic, 1 = do 60 cm (jantarova), 2 = do 30 cm (cervena)
+    static int levelFor(double d)
     {
         if (d < 0) return 0;
-        if (inFov(sector))
-            return d < kStopMm ? 2 : (d < kWarnMm ? 1 : 0);
-        if (d > kRingMm) return 0;
-        return d < kStopMm ? 2 : 1;
+        if (d < kStopMm) return 2;
+        if (d < kWarnMm) return 1;
+        return 0;
     }
 
-    void drawObstacles(QPainter &p, const QRect &r, const ThemeColors &c)
+    void drawObstacles(QPainter &p, const QRect &r, const QSize &img, const QTransform &imgToWidget, const ThemeColors &c)
     {
-        const double size = qBound(26.0, r.height() * 0.09, 48.0);
-        for (int s = 0; s < kSectors; ++s) {
-            if (!inFov(s)) continue;
-            const int level = m_hold.level(s);
-            if (level <= 0) continue;
+        const QPointF ctr = r.center();
+        const double R = qMin(r.width(), r.height()) * 0.40;
+        const QRectF circle(ctr.x() - R, ctr.y() - R, 2 * R, 2 * R);
+        p.setPen(QPen(QColor(255, 255, 255, 150), 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(circle);
 
-            const double a = signedAngle(s * kSectorDeg + kSectorDeg / 2.0);
-            const double x = r.center().x() + (a / kCamHalfFov) * (r.width() / 2.0);
-            drawWarningTriangle(p, QPointF(x, r.top() + r.height() * 0.60), level >= 2 ? c.pointDanger : c.pointWarn, size);
+        const double size = qBound(26.0, r.height() * 0.09, 48.0);
+        const double arcW = qBound(8.0, R * 0.09, 16.0);
+        for (int s = 0; s < kSectors; ++s) {
+            const int level = m_hold.level(s);
+            if (level <= 0 || m_rep[s].distMm < 0) continue;
+            const QColor col = level >= 2 ? c.pointDanger : c.pointWarn;
+
+            QPointF uv;
+            if (projectLidarPoint(m_rep[s], img, &uv)) {
+                const QPointF w = imgToWidget.map(uv);
+                if (w.x() >= r.left() && w.x() <= r.right()) {
+                    drawWarningTriangle(p, QPointF(w.x(), qBound(r.top() + size, w.y(), r.bottom() - size)), col, size);
+                    continue;
+                }
+            }
+            p.setPen(QPen(col, arcW, Qt::SolidLine, Qt::FlatCap));
+            p.drawArc(circle, static_cast<int>((90.0 - s * kSectorDeg - kSectorDeg) * 16), kSectorDeg * 16);
         }
     }
 
@@ -215,27 +252,6 @@ private:
         p.setFont(f);
         p.setPen(col == QColor("#FFB000") || col == QColor("#D98200") ? QColor("#1A1300") : QColor(Qt::white));
         p.drawText(QRectF(centre.x() - size / 2, centre.y() - size / 4, size, size * 0.75), Qt::AlignCenter, "!");
-    }
-
-    void drawRing(QPainter &p, const QRect &r, const ThemeColors &c)
-    {
-        const QPointF ctr = r.center();
-        const double R = qMin(r.width(), r.height()) * 0.40;
-        const QRectF circle(ctr.x() - R, ctr.y() - R, 2 * R, 2 * R);
-
-        p.setPen(QPen(QColor(255, 255, 255, 150), 3));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(circle);
-
-        const double arcW = qBound(8.0, R * 0.09, 16.0);
-        for (int s = 0; s < kSectors; ++s) {
-            if (inFov(s)) continue;
-            const int level = m_hold.level(s);
-            if (level <= 0) continue;
-            const double a = s * kSectorDeg;
-            p.setPen(QPen(level >= 2 ? c.pointDanger : c.pointWarn, arcW, Qt::SolidLine, Qt::FlatCap));
-            p.drawArc(circle, static_cast<int>((90.0 - a - kSectorDeg) * 16), kSectorDeg * 16);
-        }
     }
 
     void drawSkeleton(QPainter &p, const QRect &r, const ThemeColors &)
@@ -284,6 +300,7 @@ private:
     QImage          m_img;
     QElapsedTimer   m_age;
     LevelHold       m_hold;
+    QVector<ScanPoint> m_rep;      // najblizsi bod v kazdom sektore (posledny znamy)
     QElapsedTimer   m_scanAge;
     QVector<QPointF> m_skel;
     navigation::Trajectory m_path;
