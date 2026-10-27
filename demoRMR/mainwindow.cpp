@@ -631,7 +631,12 @@ int MainWindow::paintThisCamera(const cv::Mat &cameraData)
 int MainWindow::paintThisSkeleton(const skeleton &skeledata)
 {
     if (!m_connected) return 0;
-    if (canDrive()) _robot.updateGestures(skeledata);
+
+    if (canDrive()) {
+        _robot.updateGestures(skeledata);
+    } else {
+        _robot.setSpeedVal(0, 0);
+    }
 
     {
         GestureState g;
