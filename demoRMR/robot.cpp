@@ -57,6 +57,9 @@ robot::robot(QObject *parent) : QObject(parent)
     connect(navigation, &NavigationWorker::positionUpdated, this, &robot::publishPosition, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::lidarReady, this, &robot::publishDeskewedLidar, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::statusUpdated, this, &robot::publishNavigationStatus, Qt::QueuedConnection);
+    connect(navigation, &NavigationWorker::timestampRejected, this, [this](const QString& stream, quint32 raw) {
+        navigation_log_.write({{"type", "timestamp_rejected"}, {"stream", stream}, {"raw", double(raw)}});
+    }, Qt::DirectConnection);
     connect(navigation, &NavigationWorker::displayReset, this, &robot::resetLidarDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::mapCleared, this, &robot::resetMapDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::snapshotReady, this, [this](const NavigationSnapshot& snapshot) {

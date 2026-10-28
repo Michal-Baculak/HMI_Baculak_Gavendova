@@ -64,6 +64,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
     dropped_scans_ = 0;
     last_published_time_ = -1e100;
     robot_interval_ = 0.0;
+    robot_clock_rejected_ = false;
     const quint64 generation = snapshot_.generation + 1;
     snapshot_ = NavigationSnapshot();
     snapshot_.generation = generation;
@@ -77,7 +78,14 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
 {
     const auto processing_started = std::chrono::steady_clock::now();
     navigation::WheelSample sample;
-    sample.timestamp = clock_.toSeconds(data.synctimestamp);
+    navigation::TimestampConverter candidate_clock = clock_;
+    const double received = std::chrono::duration<double>(receiveTime(received_ns).time_since_epoch()).count();
+    if (!candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp)) {
+        robot_clock_rejected_ = true;
+        emit timestampRejected("robot", data.synctimestamp);
+        emit statusUpdated("Rejected implausible robot clock jump; waiting for a valid timestamp (restart navigation if the device clock reset)");
+        return;
+    }
     sample.left_encoder = data.EncoderLeft;
     sample.right_encoder = data.EncoderRight;
     sample.has_gyro_heading = true;
@@ -85,9 +93,15 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
     const bool had_previous = odometry_.initialized();
     const double previous_time = odometry_.state().timestamp;
     if (!odometry_.update(sample)) {
+        emit timestampRejected("robot", data.synctimestamp);
         emit statusUpdated(QString("Rejected robot timestamp %1 (raw %2); check acquisition clock")
             .arg(sample.timestamp, 0, 'f', 3).arg(data.synctimestamp));
         return;
+    }
+    clock_ = candidate_clock;
+    if (robot_clock_rejected_) {
+        robot_clock_rejected_ = false;
+        emit statusUpdated("Robot clock recovered; odometry and deskewing resumed");
     }
     poses_.add(odometry_.state());
     mapper_.expire(sample.timestamp);
@@ -111,16 +125,23 @@ void NavigationWorker::processLidar(const LaserMeasurement& data, qint64 receive
     }
     PendingScan pending;
     pending.received = receiveTime(received_ns);
+    const double received = std::chrono::duration<double>(pending.received.time_since_epoch()).count();
+    navigation::TimestampConverter candidate_clock = clock_;
     pending.scan.beams.reserve(data.numberOfScans);
     for (int i = 0; i < data.numberOfScans; ++i) {
         const LaserData& input = data.Data[i];
         navigation::LaserBeam beam;
-        beam.timestamp = clock_.toSeconds(input.timestamp);
+        if (!candidate_clock.toSecondsChecked(input.timestamp, received, beam.timestamp)) {
+            emit timestampRejected("lidar", input.timestamp);
+            emit statusUpdated("Rejected lidar packet with an implausible acquisition timestamp");
+            return; // Do not let a rejected packet modify the shared clock.
+        }
         beam.range = input.scanDistance * 0.001;
         beam.angle = settings_.lidar_angle_sign * input.scanAngle * pi / 180.0;
         // No-return values stay invalid; they are never converted to free rays.
         pending.scan.beams.push_back(beam);
     }
+    clock_ = candidate_clock;
     if (pending_.size() == max_pending_scans) {
         pending_.pop_front();
         ++dropped_scans_;

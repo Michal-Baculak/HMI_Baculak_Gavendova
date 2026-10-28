@@ -408,13 +408,16 @@ void MainWindow::engageSafetyStop()
         return;
     m_estop = true;
     stopMotion();
+    updateConnLabel();
     updateControls();
 }
 
 void MainWindow::releaseSafetyStop()
 {
+    if (!m_connected || m_commState != CommOk) return;
     m_estop = false;
     _robot.setGestureControlEnabled(true);
+    updateConnLabel();
     updateControls();
 }
 
@@ -453,7 +456,7 @@ void MainWindow::onWatchdog()
     {
         m_commState = ns;
         if(ns==CommNoData || ns==CommLost)
-            stopMotion();
+            engageSafetyStop();
         updateConnLabel();
         updateControls();
     }
@@ -503,6 +506,7 @@ int MainWindow::evaluateObstacle()
 void MainWindow::updateControls()
 {
     ui->btnDisconnect->setEnabled(m_connected);
+    ui->btnStartStop->setEnabled(m_connected && (!m_estop || m_commState == CommOk));
 
     if(m_estop)
     {
@@ -529,7 +533,11 @@ void MainWindow::updateConnLabel()
     {
         switch(m_commState)
         {
-        case CommOk:      txt = Icon::dot()+" Connected: "+ip;     state = "ok";   break;
+        case CommOk:
+            txt = Icon::dot()+" Connected: "+ip;
+            state = "ok";
+            if (m_estop) { txt += " | Stopped - press START"; state = "warn"; }
+            break;
         case CommWaiting: txt = Icon::dot()+" Connecting: "+ip;    state = "warn"; break;
         default:          txt = Icon::ring()+" No data: "+ip;      state = "err";  break;
         }
@@ -634,9 +642,9 @@ int MainWindow::paintThisSkeleton(const skeleton &skeledata)
 
     if (canDrive()) {
         _robot.updateGestures(skeledata);
-    } else {
-        _robot.setSpeedVal(0, 0);
     }
+    // Waiting/lost telemetry must not switch the input source to manual mode.
+    // stopMotion() and the telemetry watchdog own the explicit stop requests.
 
     {
         GestureState g;

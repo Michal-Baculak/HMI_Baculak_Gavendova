@@ -101,6 +101,7 @@ signals:
     void displayReset();
     void mapCleared();
     void snapshotReady(const NavigationSnapshot& snapshot);
+    void timestampRejected(const QString& stream, quint32 raw);
 
 private slots:
     void processPendingScans();
@@ -122,5 +123,6 @@ private:
     double last_published_time_ = -1e100;
     unsigned dropped_scans_ = 0;
     double robot_interval_ = 0.0;
+    bool robot_clock_rejected_ = false;
     NavigationSnapshot snapshot_;
 };

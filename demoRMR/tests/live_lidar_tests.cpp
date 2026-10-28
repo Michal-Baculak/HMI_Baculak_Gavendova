@@ -77,14 +77,17 @@ void testMicrosecondDefault()
     QObject::connect(&worker, &NavigationWorker::lidarReady,
         [&](const LidarFrame& value) { ++frames; frame = value; });
     TKobukiData data = {};
+    const auto host_origin = std::chrono::steady_clock::now().time_since_epoch();
+    const qint64 origin_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(host_origin).count();
+    // Advance host receive time alongside synthetic acquisition time.
     // More than three seconds of 30 ms telemetry exercises history pruning too.
     for (int i = 0; i < 150; ++i) {
         data.synctimestamp = 1000000 + i * 30000;
         data.EncoderLeft = static_cast<unsigned short>(i * 100);
         data.EncoderRight = static_cast<unsigned short>(i * 100);
-        worker.processRobot(data);
+        worker.processRobot(data, origin_ns + qint64(i) * 30000000);
     }
-    worker.processLidar(scanAt(data.synctimestamp - 15000));
+    worker.processLidar(scanAt(data.synctimestamp - 15000), origin_ns + 149LL * 30000000);
     check(frames == 1, "30 ms telemetry must retain bracketing poses for deskewing");
     check(std::abs(frame.timestamp - 4.455) < 1e-9, "Acquisition time must be seconds, not 4455 s");
     check(frame.corrected.rays.size() == 1, "Default clock must produce a corrected ray");
@@ -143,6 +146,44 @@ void testLiveAdapter()
     worker.processRobot(data);
     worker.processLidar(scanAt(1900000));
     check(status.contains("older than pose history"), "Report scans that cannot be interpolated");
+}
+
+void testRejectedClockRecovery()
+{
+    NavigationWorker worker;
+    NavigationSnapshot latest;
+    int rejected = 0;
+    int frames = 0;
+    QObject::connect(&worker, &NavigationWorker::snapshotReady,
+        [&](const NavigationSnapshot& snapshot) { latest = snapshot; });
+    QObject::connect(&worker, &NavigationWorker::timestampRejected,
+        [&](const QString&, quint32) { ++rejected; });
+    QObject::connect(&worker, &NavigationWorker::lidarReady, [&](const LidarFrame&) { ++frames; });
+    TKobukiData data = {};
+    data.synctimestamp = 1000000;
+    worker.processRobot(data);
+    data.synctimestamp = 1030000;
+    data.EncoderLeft = data.EncoderRight = 100;
+    worker.processRobot(data);
+    const auto before = latest.state;
+    data.synctimestamp = 1916000000;
+    data.EncoderLeft = data.EncoderRight = 30000;
+    worker.processRobot(data);
+    check(rejected == 1 && latest.state.timestamp == before.timestamp && latest.state.pose.x == before.pose.x,
+        "Bad robot timestamp leaves clock, pose and encoder anchor unchanged");
+    auto scan = scanAt(1045000);
+    scan.numberOfScans = 2;
+    scan.Data[1] = scan.Data[0];
+    scan.Data[1].timestamp = 1916000000;
+    worker.processLidar(scan);
+    check(rejected == 2 && frames == 0, "One bad beam rejects the whole packet without publishing");
+    data.synctimestamp = 1060000;
+    data.EncoderLeft = data.EncoderRight = 200;
+    worker.processRobot(data);
+    check(std::abs(latest.state.timestamp - 0.06) < 1e-9 && latest.state.pose.x > before.pose.x &&
+        latest.state.pose.x < 0.02, "Next normal sample resumes odometry without a reset or pose jump");
+    worker.processLidar(scanAt(1045000));
+    check(frames == 1, "Deskewing resumes automatically after rejected timestamps");
 }
 
 void testMapRendering()
@@ -277,6 +318,7 @@ int main(int argc, char** argv)
         testRawWithoutOdometry(app.arguments().value(1));
         testMicrosecondDefault();
         testLiveAdapter();
+        testRejectedClockRecovery();
         testMapRendering();
         testJoystick();
         testPlanningWorkerAndPaths();

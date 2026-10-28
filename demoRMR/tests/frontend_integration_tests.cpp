@@ -21,6 +21,14 @@ void check(bool condition, const char* message)
 }
 
 // Exercise the real frontend renderer without opening robot sockets.
+struct RobotSnapshotTestAccess {
+    static bool gesturesEnabled(robot& instance)
+    {
+        std::lock_guard<std::mutex> lock(instance.control_mutex_);
+        return instance.gesture_control_enabled_;
+    }
+};
+
 class FrontendIntegrationTestAccess {
 public:
     static void connectDisplay(MainWindow& window)
@@ -33,6 +41,36 @@ public:
     static void showRaw(MainWindow& window, const LaserMeasurement& scan) { window.paintThisLidar(scan); }
     static void clearMap(MainWindow& window) { window._robot.resetMapDisplay(); }
     static void clearScan(MainWindow& window) { window._robot.resetLidarDisplay(); }
+    static void testCommunicationRecovery(MainWindow& window)
+    {
+#ifndef DISABLE_SKELETON
+        window.m_connected = true;
+        window.m_estop = false;
+        window.m_commState = MainWindow::CommWaiting;
+        window._robot.setGestureControlEnabled(true);
+        skeleton data = {};
+        window.paintThisSkeleton(data);
+        check(RobotSnapshotTestAccess::gesturesEnabled(window._robot),
+            "Skeleton input while waiting for telemetry does not disable gestures");
+#endif
+        connectDisplay(window);
+        window.releaseSafetyStop();
+        check(!window.m_estop, "Connected robot can be started");
+        QEventLoop loss_wait;
+        QTimer::singleShot(2100, &loss_wait, &QEventLoop::quit);
+        loss_wait.exec(); // Exercise the real watchdog timeout.
+        window.onWatchdog(); // The display-only fixture never starts transport timers.
+        check(window.m_estop, "Communication loss is an explicit safety stop");
+        window.releaseSafetyStop();
+        check(window.m_estop, "Start is rejected before communication recovers");
+        window.markData();
+        check(window.m_estop, "Communication recovery does not silently restart motion");
+        auto* start = window.findChild<QPushButton*>("btnStartStop");
+        check(start && start->isEnabled() && start->text().contains("START"), "Recovery visibly offers START");
+        window.releaseSafetyStop();
+        check(!window.m_estop && start->text().contains("STOP"), "One Start resumes driving after recovery");
+        check(RobotSnapshotTestAccess::gesturesEnabled(window._robot), "Start restores the gesture input source");
+    }
 };
 
 bool hasColor(const QImage& image, QPoint point, QColor color)
@@ -229,6 +267,7 @@ int main(int argc, char** argv)
             "Accepted MPPI backend defaults are unchanged");
         check(window.grab().save(output + "/navigation-blue.png"), "Save main preview");
         testProcessedLidar(window, output);
+        FrontendIntegrationTestAccess::testCommunicationRecovery(window);
         Theme::instance().setPink(true);
         app.processEvents();
         check(window.grab().save(output + "/navigation-pink.png"), "Save alternate theme preview");

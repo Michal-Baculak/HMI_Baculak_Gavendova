@@ -63,3 +63,14 @@ Snapshots are published under a separate short lock, without waiting for MPPI's
 control lock. Execution reloads fresh odometry and the costmap after planning;
 the original plan state remains in the log for prediction comparisons. The 150 ms
 odometry freshness limit is unchanged.
+
+Clock validation compares acquisition-time progress with monotonic host receive
+time, allowing up to one second of skew for delayed scans and jitter. Implausible
+forward/backward jumps are rejected before clock, encoder, pose or map updates.
+`timestamp_rejected` records contain the stream and raw timestamp. A rejected
+LiDAR packet cannot partially advance the shared clock. The next valid packet
+resumes processing; a real device clock reset requires restarting navigation.
+
+Communication loss now latches the visible STOP state. After data returns, the
+connection label says "Stopped - press START"; one Start re-enables gestures.
+Skeleton updates while waiting for telemetry no longer switch to manual input.

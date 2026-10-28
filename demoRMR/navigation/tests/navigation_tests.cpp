@@ -67,6 +67,19 @@ void testTimestampClock()
     near(clock.toSeconds(100), 0.0, "Clock reset");
     near(clock.toSeconds(90), -0.01, "Earlier beam relative to initial robot packet");
     near(clock.toSeconds(110), 0.01, "Later packet after earlier beam");
+    TimestampConverter guarded(0.000001);
+    double seconds = 0;
+    check(guarded.toSecondsChecked(1000000, 100, seconds), "Checked clock initializes");
+    check(guarded.toSecondsChecked(1030000, 100.03, seconds), "Normal timestamp accepted");
+    check(!guarded.toSecondsChecked(1916000000, 100.06, seconds), "Captured forward clock jump rejected");
+    check(guarded.toSecondsChecked(1060000, 100.06, seconds), "Valid timestamp resumes without resetting clock");
+    near(seconds, 0.06, "Rejected timestamp does not poison anchor");
+    check(!guarded.toSecondsChecked(0xffff0000u, 100.07, seconds), "Implausible backward jump rejected");
+    check(guarded.toSecondsChecked(1040000, 100.08, seconds), "Delayed beam remains supported");
+    check(guarded.toSecondsChecked(11060000, 110.06, seconds), "Real ten-second host pause accepted");
+    guarded.reset();
+    check(guarded.toSecondsChecked(0xfffffff0u, 200, seconds), "Checked clock reset");
+    check(guarded.toSecondsChecked(0x10u, 200.000032, seconds), "Checked clock accepts wraparound");
 }
 
 void testOdometry()

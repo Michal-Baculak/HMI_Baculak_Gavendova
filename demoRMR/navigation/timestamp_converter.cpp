@@ -41,6 +41,29 @@ void TimestampConverter::reset()
     initialized_ = false;
     newest_raw_ = 0;
     newest_ticks_ = 0;
+    checked_initialized_ = false;
+}
+
+bool TimestampConverter::toSecondsChecked(std::uint32_t timestamp, double host_time, double& seconds)
+{
+    if (!std::isfinite(host_time)) return false;
+    TimestampConverter candidate = *this;
+    const double converted = candidate.toSeconds(timestamp);
+    if (checked_initialized_) {
+        const double acquisition_delta = converted - checked_seconds_;
+        const double host_delta = host_time - checked_host_time_;
+        // Allow delayed scans and transport jitter, but not a minutes-long jump
+        // in a packet received milliseconds later. Real host pauses remain valid.
+        if (std::abs(acquisition_delta - host_delta) > 1.0) return false;
+    }
+    if (!checked_initialized_ || converted > checked_seconds_) {
+        candidate.checked_initialized_ = true;
+        candidate.checked_seconds_ = converted;
+        candidate.checked_host_time_ = host_time;
+    }
+    *this = candidate;
+    seconds = converted;
+    return true;
 }
 
 } // namespace navigation
