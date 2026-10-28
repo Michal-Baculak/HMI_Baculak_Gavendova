@@ -137,9 +137,86 @@ void testCommandRamp()
         "A sent stop resets the ramp anchor on restart");
 }
 
+void checkWheels(const VelocityCommand& command, const MotionLimits& limits)
+{
+    const double half_track = limits.wheel_separation / 2;
+    check(std::abs(command.linear - command.angular * half_track) <= limits.max_wheel_speed + 1e-9 &&
+        std::abs(command.linear + command.angular * half_track) <= limits.max_wheel_speed + 1e-9,
+        "Both wheel commands remain within physical limits");
+}
+
+void testWheelLimits()
+{
+    MotionLimits limits;
+    limits.max_forward = limits.max_reverse = 1;
+    limits.max_angular = 1.5;
+    limits.max_wheel_speed = 0.7;
+    for (double v : {-1.0, -0.4, 0.0, 0.4, 1.0}) {
+        for (double w : {-1.0, 0.0, 1.0}) {
+            VelocityCommand target;
+            target.linear = v;
+            target.angular = w;
+            const auto bounded = boundedCommand(target, limits);
+            checkWheels(bounded, limits);
+            check(std::abs(bounded.linear * w - bounded.angular * v) < 1e-9,
+                "Wheel saturation preserves curvature in both directions");
+        }
+    }
+    VelocityCommand previous;
+    previous.linear = 0.7;
+    VelocityCommand target;
+    target.linear = 0.5;
+    target.angular = 1.5;
+    for (int i = 0; i < 100; ++i) {
+        const auto next = rampCommand(previous, target, limits, 0.02);
+        checkWheels(next, limits);
+        check(std::abs(next.linear - previous.linear) <= limits.braking * 0.02 + 1e-9 &&
+            std::abs(next.angular - previous.angular) <= limits.angular_acceleration * 0.02 + 1e-9,
+            "Transition from full straight speed preserves ramp and wheel limits");
+        previous = next;
+    }
+    MppiConfig config;
+    RobotState turning;
+    turning.linear_velocity = 0.5;
+    turning.angular_velocity = 1.5;
+    VelocityCommand straight;
+    straight.linear = 0.7;
+    const auto next = advanceMotion(turning, straight, limits, 0.1);
+    VelocityCommand predicted;
+    predicted.linear = next.linear_velocity;
+    predicted.angular = next.angular_velocity;
+    checkWheels(predicted, limits);
+    turning.linear_velocity = 1.2;
+    const auto overspeed = advanceMotion(turning, VelocityCommand(), limits, 0.02);
+    check(overspeed.linear_velocity > limits.max_wheel_speed,
+        "Prediction retains momentum when initial odometry exceeds the wheel limit");
+    config.samples = 32;
+    config.time_budget_ms = 0;
+    const auto map = openMap();
+    for (auto kind : {ControllerKind::Dwa, ControllerKind::Mppi}) {
+        auto controller = createController(kind, DwaConfig(), config, PlannerConfig());
+        controller->setAppliedCommand(VelocityCommand());
+        RobotState state;
+        target.linear = 1;
+        target.angular = 1;
+        const auto result = controller->compute(state, target, limits, map, 0.03);
+        check(result.plan.status == PlanStatus::Valid, "Wheel-constrained controller finds a valid path");
+        checkWheels(result.command, limits);
+        for (const auto& control : result.controls) checkWheels(control, limits);
+        for (std::size_t i = 0; i < result.controls.size(); ++i) {
+            const auto& before = result.plan.trajectory.states[i];
+            const auto& after = result.plan.trajectory.states[i + 1];
+            const auto replay = advanceMotion(before, result.controls[i], limits, after.timestamp - before.timestamp);
+            check(std::abs(replay.pose.x - after.pose.x) < 1e-9 && std::abs(replay.pose.y - after.pose.y) < 1e-9,
+                "Wheel-constrained logged controls reproduce the selected prediction");
+        }
+    }
+}
+
 int main()
 {
     try {
+        testWheelLimits();
         testCommandRamp();
         MotionLimits limits;
         VelocityCommand excessive;

@@ -107,32 +107,6 @@ VelocityCommand inPlaceSteering(const RobotState& state, const VelocityCommand& 
     return target;
 }
 
-VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits)
-{
-    VelocityCommand result;
-    if (!validLimits(limits) || !std::isfinite(command.linear) || !std::isfinite(command.angular)) return result;
-    result.linear = clamp(command.linear, -limits.max_reverse, limits.max_forward);
-    result.angular = clamp(command.angular, -limits.max_angular, limits.max_angular);
-    return result;
-}
-
-VelocityCommand rampCommand(const VelocityCommand& previous, const VelocityCommand& target,
-    const MotionLimits& limits, double dt)
-{
-    if (!validLimits(limits) || !std::isfinite(dt) || dt <= 0 ||
-        !std::isfinite(previous.linear) || !std::isfinite(previous.angular) ||
-        !std::isfinite(target.linear) || !std::isfinite(target.angular)) return VelocityCommand();
-    const VelocityCommand bounded = boundedCommand(target, limits);
-    const bool braking = previous.linear * bounded.linear < 0 ||
-        std::abs(bounded.linear) < std::abs(previous.linear);
-    const double rate = braking ? limits.braking : limits.acceleration;
-    VelocityCommand result;
-    result.linear = previous.linear + clamp(bounded.linear - previous.linear, -rate * dt, rate * dt);
-    result.angular = previous.angular + clamp(bounded.angular - previous.angular,
-        -limits.angular_acceleration * dt, limits.angular_acceleration * dt);
-    return boundedCommand(result, limits);
-}
-
 VelocityCommand controllerSetpoint(const RobotState& state, const VelocityCommand& intent,
     const ControllerResult& result, const MotionLimits& limits)
 {

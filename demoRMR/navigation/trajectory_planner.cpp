@@ -44,23 +44,89 @@ bool validLimits(const MotionLimits& limits)
         std::isfinite(limits.max_angular) && limits.max_angular > 0 &&
         std::isfinite(limits.acceleration) && limits.acceleration > 0 &&
         std::isfinite(limits.braking) && limits.braking > 0 &&
-        std::isfinite(limits.angular_acceleration) && limits.angular_acceleration > 0;
+        std::isfinite(limits.angular_acceleration) && limits.angular_acceleration > 0 &&
+        std::isfinite(limits.max_wheel_speed) && limits.max_wheel_speed >= 0 &&
+        std::isfinite(limits.wheel_separation) && limits.wheel_separation > 0;
+}
+
+VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits)
+{
+    VelocityCommand result;
+    if (!validLimits(limits) || !std::isfinite(command.linear) || !std::isfinite(command.angular)) return result;
+    result.linear = clamp(command.linear, -limits.max_reverse, limits.max_forward);
+    result.angular = clamp(command.angular, -limits.max_angular, limits.max_angular);
+    if (limits.max_wheel_speed > 0) {
+        const double half_track = limits.wheel_separation / 2.0;
+        const double left = result.linear - result.angular * half_track;
+        const double right = result.linear + result.angular * half_track;
+        const double peak = std::max(std::abs(left), std::abs(right));
+        if (peak > limits.max_wheel_speed) {
+            const double scale = limits.max_wheel_speed / peak;
+            result.linear *= scale;
+            result.angular *= scale;
+        }
+    }
+    return result;
+}
+
+VelocityCommand rampCommand(const VelocityCommand& previous, const VelocityCommand& target,
+    const MotionLimits& limits, double dt)
+{
+    if (!validLimits(limits) || !std::isfinite(dt) || dt <= 0 ||
+        !std::isfinite(previous.linear) || !std::isfinite(previous.angular) ||
+        !std::isfinite(target.linear) || !std::isfinite(target.angular)) return VelocityCommand();
+    const VelocityCommand bounded = boundedCommand(target, limits);
+    const bool braking = previous.linear * bounded.linear < 0 ||
+        std::abs(bounded.linear) < std::abs(previous.linear);
+    const double rate = braking ? limits.braking : limits.acceleration;
+    VelocityCommand result;
+    result.linear = previous.linear + clamp(bounded.linear - previous.linear, -rate * dt, rate * dt);
+    result.angular = previous.angular + clamp(bounded.angular - previous.angular,
+        -limits.angular_acceleration * dt, limits.angular_acceleration * dt);
+    if (limits.max_wheel_speed > 0) {
+        // A shared fraction stays on the segment between feasible commands.
+        // Independent axis ramps can otherwise push a wheel above its limit.
+        const double dv = bounded.linear - previous.linear;
+        const double dw = bounded.angular - previous.angular;
+        double fraction = 1.0;
+        if (std::abs(dv) > 1e-12) fraction = std::min(fraction, rate * dt / std::abs(dv));
+        if (std::abs(dw) > 1e-12) fraction = std::min(fraction, limits.angular_acceleration * dt / std::abs(dw));
+        result.linear = previous.linear + fraction * dv;
+        result.angular = previous.angular + fraction * dw;
+    }
+    return boundedCommand(result, limits);
 }
 
 RobotState advanceMotion(const RobotState& state, const VelocityCommand& target,
                          const MotionLimits& limits, double dt)
 {
     RobotState next = state;
-    const double requested = clamp(target.linear, -limits.max_reverse, limits.max_forward);
+    const VelocityCommand feasible = boundedCommand(target, limits);
+    const double requested = feasible.linear;
     const bool reversing = state.linear_velocity * requested < 0;
     const bool braking = reversing || std::abs(requested) < std::abs(state.linear_velocity);
     const double acceleration = braking ? limits.braking : limits.acceleration;
     double velocity = state.linear_velocity + clamp(requested - state.linear_velocity,
         -acceleration * dt, acceleration * dt);
     if (reversing && velocity * state.linear_velocity < 0) velocity = 0;
-    const double requested_yaw = clamp(target.angular, -limits.max_angular, limits.max_angular);
-    const double yaw = state.angular_velocity + clamp(requested_yaw - state.angular_velocity,
+    const double requested_yaw = feasible.angular;
+    double yaw = state.angular_velocity + clamp(requested_yaw - state.angular_velocity,
         -limits.angular_acceleration * dt, limits.angular_acceleration * dt);
+    if (limits.max_wheel_speed > 0) {
+        const double peak = std::abs(state.linear_velocity) +
+            std::abs(state.angular_velocity) * limits.wheel_separation / 2.0;
+        if (peak <= limits.max_wheel_speed + 1e-9) {
+            VelocityCommand measured;
+            measured.linear = state.linear_velocity;
+            measured.angular = state.angular_velocity;
+            const auto achievable = rampCommand(measured, feasible, limits, dt);
+            velocity = achievable.linear;
+            yaw = achievable.angular;
+            if (reversing && velocity * state.linear_velocity < 0) velocity = 0;
+        }
+        // An initially overspeed state still decelerates from its true velocity;
+        // never hide measured momentum by clipping it to the wheel limit.
+    }
     const double mean_v = (state.linear_velocity + velocity) / 2.0;
     const double mean_w = (state.angular_velocity + yaw) / 2.0;
     const double midpoint = state.pose.heading + mean_w * dt / 2.0;

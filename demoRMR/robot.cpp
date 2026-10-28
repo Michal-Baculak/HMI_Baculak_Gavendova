@@ -197,6 +197,7 @@ void robot::setAssistedControlEnabled(bool enabled)
 navigation::MotionLimits robot::motionLimits() const
 {
     navigation::MotionLimits limits = navigation_settings_.motion;
+    limits.wheel_separation = navigation_settings_.odometry.wheel_separation;
     limits.max_forward = std::min(MAX_VEL, limits.max_forward) * speed_scale_.load();
     limits.max_reverse = std::min(-MIN_VEL, limits.max_reverse) * speed_scale_.load();
     limits.max_angular = std::min(limits.max_angular, local_controller_->maxAngular()) * angular_speed_scale_.load();
@@ -281,6 +282,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         {"evaluated_samples", selected.evaluated_samples},
         {"motion_limits", QJsonArray{limits.max_forward, limits.max_reverse, limits.max_angular,
             limits.acceleration, limits.braking, limits.angular_acceleration}},
+        {"max_wheel_speed", limits.max_wheel_speed}, {"wheel_separation", limits.wheel_separation},
         {"budget_hit", selected.budget_hit}, {"safe_sample", selected.used_safe_sample}});
     const double computation_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count();
     // Fresh snapshots can arrive during planning. Validate execution against the
@@ -426,6 +428,7 @@ int robot::processThisRobot(TKobukiData robotdata)
         intent.linear = std::max(-limits.max_reverse, std::min(limits.max_forward, intent.linear));
         const double human_yaw_limit = std::min(limits.max_angular, MAX_ANG_VEL * angular_scale);
         intent.angular = std::max(-human_yaw_limit, std::min(human_yaw_limit, intent.angular));
+        intent = navigation::boundedCommand(intent, limits);
         const bool released = std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6;
         const bool was_moving = std::abs(last_intent_.linear) > 1e-6 || std::abs(last_intent_.angular) > 1e-6;
         if ((released && was_moving) || intent.linear * last_intent_.linear < 0) {
@@ -459,13 +462,11 @@ int robot::processThisRobot(TKobukiData robotdata)
             command = assistedCommand(intent, limits, dt, now, status);
             controller.resetVelocity(command.linear, command.angular);
         } else {
-            controller.setLimits(-limits.max_reverse, limits.max_forward, -human_yaw_limit, human_yaw_limit,
-                MAX_A * accel_scale_.load(), MAX_E * angular_accel_scale_.load());
-            controller.setLinVel(intent.linear);
-            controller.setAngVel(intent.angular);
-            controller.update(dt);
-            command.linear = controller.getCmdVel();
-            command.angular = controller.getCmdAngVel();
+            navigation::MotionLimits manual_limits = limits;
+            manual_limits.acceleration = manual_limits.braking = MAX_A * accel_scale_.load();
+            manual_limits.angular_acceleration = MAX_E * angular_accel_scale_.load();
+            command = navigation::rampCommand(last_applied_command_, intent, manual_limits, dt);
+            controller.resetVelocity(command.linear, command.angular);
             status = joystick_expired ? "Manual: joystick input timed out; stopping" : "Manual control; local prediction preview only";
         }
         // Serialize output with the telemetry watchdog and shutdown stop.

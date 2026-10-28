@@ -41,9 +41,6 @@ Trajectory requestedTrajectory(const RobotState& state, const VelocityCommand& i
 Pose2D trajectoryPoseAt(const Trajectory& path, double relative_time);
 bool validControllerInput(const RobotState& state, const VelocityCommand& intent,
     const MotionLimits& limits, const Costmap& map, double control_dt);
-VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits);
-VelocityCommand rampCommand(const VelocityCommand& previous, const VelocityCommand& target,
-    const MotionLimits& limits, double dt);
 // Select the outgoing target. Prediction still starts from unmodified odometry.
 // The caller collision-checks this setpoint before sending it.
 VelocityCommand controllerSetpoint(const RobotState& state, const VelocityCommand& intent,

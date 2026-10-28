@@ -54,6 +54,17 @@ selected configuration but does not compute live control.
 
 ## Shared geometry and execution
 
+Live Kobuki settings enable a 0.7 m/s wheel-speed limit using the configured
+encoder wheel separation (default 0.23 m). Commands use v_left = v - w*b/2 and
+v_right = v + w*b/2; if either exceeds the limit, both v and w are scaled by
+the same factor to preserve curvature. Manual intent, MPPI/DWA targets, motion
+predictions and final transport output share this constraint. Coordinated ramps
+interpolate between feasible commands to avoid transient wheel saturation. The
+standalone motion model leaves the wheel constraint disabled unless configured.
+Initially overspeed odometry remains unmodified and decelerates in predictions.
+Plan logs include max_wheel_speed and wheel_separation.
+
+
 `local_controller.cpp` holds the ideal requested arc, future-pose interpolation,
 input checks and soft-cost recovery helpers extracted from DWA. The existing shared
 motion/braking primitives remain in `trajectory_planner.cpp`; its older beam search

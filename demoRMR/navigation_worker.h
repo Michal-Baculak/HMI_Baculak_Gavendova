@@ -37,6 +37,7 @@ struct NavigationSettings {
         mppi.speed_weight = 1.0;
         mppi.smooth_weight = 6.0;
         motion.max_forward = 1.0;
+        motion.max_wheel_speed = 0.7;
         motion.max_angular = 1.5;
         motion.acceleration = 1.0;
     }

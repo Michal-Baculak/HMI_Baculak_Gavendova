@@ -74,6 +74,7 @@ DwaResult DwaController::compute(const RobotState& state, const VelocityCommand&
     VelocityCommand intent;
     intent.linear = clamp(input.linear, -limits.max_reverse, limits.max_forward);
     intent.angular = clamp(input.angular, -limits.max_angular, limits.max_angular);
+    intent = boundedCommand(intent, limits);
     const int steps = static_cast<int>(std::round(config_.horizon / step));
     result.plan.reference = requestedTrajectory(state, intent, config_.horizon);
     result.requested_pose = trajectoryPoseAt(result.plan.reference, config_.pose_lookahead);
@@ -119,7 +120,7 @@ DwaResult DwaController::compute(const RobotState& state, const VelocityCommand&
                 VelocityCommand command;
                 command.linear = speed;
                 command.angular = turn;
-                command = inPlaceSteering(state, intent, command);
+                command = boundedCommand(inPlaceSteering(state, intent, command), limits);
                 Trajectory path;
                 path.states.reserve(steps + 1);
                 path.states.push_back(state);

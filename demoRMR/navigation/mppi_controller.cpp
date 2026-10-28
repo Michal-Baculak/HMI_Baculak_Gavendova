@@ -77,6 +77,7 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
     VelocityCommand intent;
     intent.linear = clamp(input.linear, -limits.max_reverse, limits.max_forward);
     intent.angular = clamp(input.angular, -limits.max_angular, limits.max_angular);
+    intent = boundedCommand(intent, limits);
     result.plan.reference = requestedTrajectory(state, intent, config_.horizon);
     result.requested_pose = trajectoryPoseAt(result.plan.reference, config_.pose_lookahead);
     if (!admissible(state, map, policy_, 0, -1, true)) {
@@ -124,7 +125,7 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
         VelocityCommand previous_control = applied_;
         for (int i = 0; i < steps; ++i) {
             const RobotState& current = candidate.path.states.back();
-            VelocityCommand control = inPlaceSteering(current, intent, controls[i]);
+            VelocityCommand control = boundedCommand(inPlaceSteering(current, intent, controls[i]), limits);
             if (has_applied_ && !released) {
                 control = rampCommand(previous_control, control, limits, i == 0 ? control_dt : step);
             }

@@ -17,6 +17,8 @@ struct MotionLimits {
     double acceleration = 0.6;
     double braking = 0.8;
     double angular_acceleration = 2.0;
+    double max_wheel_speed = 0.0; // m/s; zero disables the differential-drive constraint.
+    double wheel_separation = 0.23;
 };
 
 struct PlannerConfig {
@@ -45,6 +47,9 @@ struct PlanResult {
     std::string reason;
 };
 
+VelocityCommand boundedCommand(const VelocityCommand& command, const MotionLimits& limits);
+VelocityCommand rampCommand(const VelocityCommand& previous, const VelocityCommand& target,
+    const MotionLimits& limits, double dt);
 bool validLimits(const MotionLimits& limits);
 RobotState advanceMotion(const RobotState& state, const VelocityCommand& target,
                          const MotionLimits& limits, double dt);
