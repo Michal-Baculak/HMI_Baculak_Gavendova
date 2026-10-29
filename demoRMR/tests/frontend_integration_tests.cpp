@@ -217,6 +217,50 @@ void testCameraPrediction(CameraWindow& camera, const QString& output)
     check(image_view->grab().toImage() == without, "A guarded zero output clears the movement indicator");
 }
 
+void testCameraLidar(CameraWindow& camera, const QString& output)
+{
+    auto* inset = camera.findChild<QWidget*>("cameraLidarView");
+    check(inset && inset->isVisible(), "Top-left camera lidar inset is visible");
+    camera.clearLidar();
+    camera.setRobotPose(10, 20, 0);
+    LidarFrame frame;
+    navigation::DeskewedRay ray;
+    ray.endpoint.x = 11;
+    ray.endpoint.y = 20.5;
+    frame.corrected.rays.push_back(ray);
+    camera.setDeskewedLidar(frame);
+    const double scale = std::min(inset->width() - 24, inset->height() - 66) / 6.0;
+    const QPointF center(inset->width() / 2.0, inset->height() / 2.0 - 5);
+    const QPoint point = (center + QPointF(-0.5 * scale, -scale)).toPoint();
+    check(hasColor(inset->grab().toImage(), point, Theme::instance().colors().point),
+        "Camera inset shows corrected world points in the current robot frame");
+    camera.setRobotPose(10, 20, 3.14159265358979323846 / 2);
+    check(hasColor(inset->grab().toImage(), (center + QPointF(scale, -0.5 * scale)).toPoint(),
+        Theme::instance().colors().point), "Inset rotates corrected points with robot heading");
+    camera.setRobotPose(0, 0, 0);
+    camera.setAppliedVelocity(0.5, 0.5);
+    frame.corrected.rays.clear();
+    for (int i = -10; i <= 10; ++i) {
+        ray.endpoint.x = 2;
+        ray.endpoint.y = i * 0.15;
+        frame.corrected.rays.push_back(ray);
+    }
+    camera.setDeskewedLidar(frame);
+    PlanningResult plan;
+    plan.assisted = true;
+    plan.plan.status = navigation::PlanStatus::Valid;
+    plan.plan.reference = cameraFixture(0);
+    plan.plan.trajectory = cameraFixture(1);
+    const auto without_path = inset->grab().toImage();
+    camera.setPlan(plan);
+    check(inset->grab().toImage() != without_path, "Inset displays requested and selected trajectories");
+    check(camera.grab().save(output + "/camera-lidar-inset.png"), "Save camera lidar and trajectory preview");
+    camera.setAppliedVelocity(0, 0);
+    check(inset->grab().toImage() == without_path, "Zero command clears inset trajectories");
+    camera.clearLidar();
+    check(!hasColor(inset->grab().toImage(), point, Theme::instance().colors().point), "Reset clears inset scan");
+}
+
 template<class T> T* topLevel()
 {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
@@ -277,6 +321,7 @@ int main(int argc, char** argv)
         auto* camera = topLevel<CameraWindow>();
         check(camera && camera->isVisible() && !window.isVisible(), "Camera button changes frontend screens");
         testCameraPrediction(*camera, output);
+        testCameraLidar(*camera, output);
         check(camera->grab().save(output + "/camera-pink.png"), "Save camera preview");
         camera->close();
         app.processEvents();

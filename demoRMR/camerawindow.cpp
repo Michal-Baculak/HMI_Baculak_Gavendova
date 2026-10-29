@@ -2,6 +2,7 @@
 #include "theme.h"
 #include "planning_worker.h"
 #include "camera_path.h"
+#include "navigation_worker.h"
 #include <algorithm>
 
 #include <QCloseEvent>
@@ -408,6 +409,135 @@ private:
     LevelHold m_hold;
 };
 
+// Robot-centred top-down inset; uses corrected odometry-frame endpoints only.
+class CameraLidarView : public QWidget
+{
+public:
+    CameraLidarView()
+    {
+        setObjectName("cameraLidarView");
+        auto* timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, QOverload<>::of(&CameraLidarView::update));
+        timer->start(100);
+        connect(&Theme::instance(), &Theme::changed, this, [this] { update(); });
+        connect(&Theme::instance(), &Theme::scaleChanged, this, [this] { updateGeometry(); update(); });
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    QSize sizeHint() const override
+    {
+        const int side = qRound(230 * Theme::instance().scale());
+        return QSize(side, side);
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+    void setFrame(const LidarFrame& frame)
+    {
+        m_points.clear();
+        for (const auto& ray : frame.corrected.rays) m_points.push_back(ray.endpoint);
+        if (!m_poseAge.isValid()) m_pose = frame.reference_pose;
+        m_scanAge.restart();
+        update();
+    }
+    void setPose(double x, double y, double heading)
+    {
+        m_pose.x = x; m_pose.y = y; m_pose.heading = heading;
+        m_poseAge.restart();
+        update();
+    }
+    void setPlan(const PlanningResult& plan)
+    {
+        m_reference = plan.plan.reference;
+        m_selected = plan.assisted && plan.plan.status == navigation::PlanStatus::Valid ?
+            plan.plan.trajectory : navigation::Trajectory();
+        m_planAge.restart();
+        m_computeMs = plan.plan.milliseconds;
+        update();
+    }
+    void clearPlan() { m_reference.states.clear(); m_selected.states.clear(); m_planAge.invalidate(); update(); }
+    void clearScan() { m_points.clear(); m_scanAge.invalidate(); m_poseAge.invalidate(); clearPlan(); }
+    void setStopped(bool stopped) { m_stopped = stopped; if (stopped) clearPlan(); else update(); }
+    void setAppliedVelocity(double linear, double angular)
+    {
+        m_outputStopped = std::abs(linear) < 1e-6 && std::abs(angular) < 1e-6;
+        if (m_outputStopped) clearPlan();
+        else update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const auto& colors = Theme::instance().colors();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillRect(rect(), colors.canvasBg);
+        painter.setPen(colors.muted);
+        painter.drawRect(rect().adjusted(0, 0, -1, -1));
+        QFont text = font();
+        text.setPixelSize(qMax(10, qRound(11 * Theme::instance().scale())));
+        painter.setFont(text);
+        const QRectF plot(12, 28, width() - 24, height() - 66);
+        const QPointF center = plot.center();
+        const double scale = std::min(plot.width(), plot.height()) / 6.0;
+        const auto screen = [&](const navigation::Point2D& point) {
+            const double dx = point.x - m_pose.x;
+            const double dy = point.y - m_pose.y;
+            const double forward = std::cos(m_pose.heading) * dx + std::sin(m_pose.heading) * dy;
+            const double left = -std::sin(m_pose.heading) * dx + std::cos(m_pose.heading) * dy;
+            return QPointF(center.x() - left * scale, center.y() - forward * scale);
+        };
+        painter.save();
+        painter.setClipRect(plot);
+        painter.setPen(QPen(QColor(120, 140, 150, 60), 1));
+        for (int meter = -3; meter <= 3; ++meter) {
+            painter.drawLine(QPointF(plot.left(), center.y() + meter * scale), QPointF(plot.right(), center.y() + meter * scale));
+            painter.drawLine(QPointF(center.x() + meter * scale, plot.top()), QPointF(center.x() + meter * scale, plot.bottom()));
+        }
+        const bool stale = m_scanAge.isValid() && m_scanAge.elapsed() > 500;
+        painter.setOpacity(stale ? 0.3 : 1.0);
+        painter.setPen(QPen(colors.point, 3, Qt::SolidLine, Qt::RoundCap));
+        for (const auto& point : m_points) {
+            if (std::isfinite(point.x) && std::isfinite(point.y)) painter.drawPoint(screen(point));
+        }
+        painter.setOpacity(1);
+        if (!m_stopped && !m_outputStopped && m_planAge.isValid() && m_planAge.elapsed() + m_computeMs <= 750 &&
+            m_poseAge.isValid() && m_poseAge.elapsed() <= 250) {
+            const auto drawPath = [&](const navigation::Trajectory& trajectory, QColor color, Qt::PenStyle style) {
+                QPainterPath path;
+                bool first = true;
+                for (const auto& state : trajectory.states) {
+                    if (!std::isfinite(state.pose.x) || !std::isfinite(state.pose.y)) break;
+                    navigation::Point2D point;
+                    point.x = state.pose.x; point.y = state.pose.y;
+                    if (first) { path.moveTo(screen(point)); first = false; }
+                    else path.lineTo(screen(point));
+                }
+                painter.setPen(QPen(color, 2, style));
+                painter.drawPath(path);
+            };
+            drawPath(m_reference, QColor(100, 190, 255), Qt::DashLine);
+            drawPath(m_selected, QColor(80, 255, 180), Qt::SolidLine);
+        }
+        painter.setPen(QPen(colors.robot, 2));
+        painter.setBrush(colors.canvasBg);
+        painter.drawEllipse(center, 4, 4);
+        painter.drawLine(center, center + QPointF(0, -10));
+        painter.restore();
+        painter.setPen(stale ? colors.pointDanger : colors.muted);
+        painter.drawText(QRect(8, 4, width() - 16, 22), Qt::AlignLeft | Qt::AlignVCenter,
+            !m_scanAge.isValid() ? "LiDAR: waiting for deskewed scan" : stale ? "Deskewed LiDAR: outdated" : "Deskewed LiDAR | Forward up");
+        painter.setPen(QColor(100, 190, 255));
+        painter.drawText(8, height() - 22, "Dashed: request");
+        painter.setPen(QColor(80, 255, 180));
+        painter.drawText(8, height() - 7, "Solid: assisted | Grid: 1 m");
+    }
+private:
+    bool m_stopped = false;
+    bool m_outputStopped = false;
+    std::vector<navigation::Point2D> m_points;
+    navigation::Pose2D m_pose;
+    navigation::Trajectory m_reference, m_selected;
+    QElapsedTimer m_scanAge, m_poseAge, m_planAge;
+    double m_computeMs = 0;
+};
+
 //okno kamery
 CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
 {
@@ -418,6 +548,7 @@ CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
 
     m_view = new ImageView;
     m_parking = new ParkingView;
+    m_lidarView = new CameraLidarView;
     m_gesture = new GestureControlView;
 
     m_stopStart = new QPushButton;
@@ -435,6 +566,7 @@ CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
     auto *left = new QVBoxLayout;
     left->setSpacing(10);
     left->setContentsMargins(20, 20, 10, 20);
+    left->addWidget(m_lidarView, 0, Qt::AlignTop | Qt::AlignLeft);
     left->addStretch(1);
     left->addWidget(m_stopStart);
     left->addWidget(m_lidar);
@@ -475,10 +607,16 @@ void CameraWindow::setScan(const QVector<ScanPoint> &scan)
 
 void CameraWindow::setSkeleton(const QVector<QPointF> &points) { m_view->setSkeleton(points); }
 
-void CameraWindow::setPlan(const PlanningResult& plan) { m_view->setPlan(plan); }
-void CameraWindow::setRobotPose(double x, double y, double heading) { m_view->setRobotPose(x, y, heading); }
-void CameraWindow::clearPrediction() { m_view->clearPrediction(); }
-void CameraWindow::setAppliedVelocity(double linear, double angular) { m_view->setAppliedVelocity(linear, angular); }
+void CameraWindow::setDeskewedLidar(const LidarFrame& frame) { m_lidarView->setFrame(frame); }
+void CameraWindow::clearLidar() { m_lidarView->clearScan(); }
+void CameraWindow::setPlan(const PlanningResult& plan) { m_view->setPlan(plan); m_lidarView->setPlan(plan); }
+void CameraWindow::setRobotPose(double x, double y, double heading) { m_view->setRobotPose(x, y, heading); m_lidarView->setPose(x, y, heading); }
+void CameraWindow::clearPrediction() { m_view->clearPrediction(); m_lidarView->clearPlan(); }
+void CameraWindow::setAppliedVelocity(double linear, double angular)
+{
+    m_view->setAppliedVelocity(linear, angular);
+    m_lidarView->setAppliedVelocity(linear, angular);
+}
 
 void CameraWindow::setGestureState(const GestureState &state)
 {
@@ -487,6 +625,7 @@ void CameraWindow::setGestureState(const GestureState &state)
 
 void CameraWindow::setStopped(bool stopped)
 {
+    m_lidarView->setStopped(stopped);
     m_view->setStopped(stopped);
     if (stopped) {
         m_stopStart->setText(QString(QChar(0x25B6)) + " START");

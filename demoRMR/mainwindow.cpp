@@ -91,6 +91,7 @@ _robot.startLoging=false;
 
     m_connWin = new ConnectionWindow();
     m_camWin  = new CameraWindow();
+    connect(&_robot, &robot::resetLidarDisplay, m_camWin, &CameraWindow::clearLidar);
     connect(&_robot, &robot::publishPlan, m_camWin, &CameraWindow::setPlan);
     connect(&_robot, &robot::publishAppliedVelocity, m_camWin, &CameraWindow::setAppliedVelocity);
     connect(&_robot, &robot::resetLidarDisplay, m_camWin, &CameraWindow::clearPrediction);
@@ -355,6 +356,7 @@ void MainWindow::onDisconnectClicked()
         return;
 
     stopMotion();
+    m_camWin->clearLidar();
 
     m_connected = false;
     m_estop = false;
@@ -568,6 +570,7 @@ void MainWindow::setUiAMCLValues(double robotX, double robotY, double robotFi)
 void MainWindow::paintDeskewedLidar(const LidarFrame& frame)
 {
     if (!m_connected) return;
+    m_camWin->setDeskewedLidar(frame);
     m_lidarFrame = frame;
     if (!m_hasDisplayPose) m_displayPose = frame.reference_pose;
     m_hasDeskewed = true;

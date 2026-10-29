@@ -14,7 +14,7 @@ struct CostmapConfig {
 struct Costmap {
     int width = 0;
     int height = 0;
-    double resolution = 0.05;
+    double resolution = 0.025;
     double origin_x = 0.0;
     double origin_y = 0.0;
     double timestamp = 0.0;

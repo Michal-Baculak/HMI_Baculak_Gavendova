@@ -121,7 +121,7 @@ private:
     QThread planning_thread_;
 
     const double MAX_VEL = 1.0, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
-    const double MAX_A = 2.0, MAX_E = 5 * PI;
+    const double MAX_A = 2.0, MAX_E = 10 * PI;
 
     ///-----------------------------
     /// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot

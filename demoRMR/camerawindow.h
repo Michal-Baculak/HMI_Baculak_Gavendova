@@ -11,7 +11,9 @@ class QLabel;
 class QPushButton;
 class ImageView;
 class ParkingView;
+class CameraLidarView;
 struct PlanningResult;
+struct LidarFrame;
 
 struct ScanPoint
 {
@@ -27,6 +29,8 @@ public:
 
     void setImage(const QImage &image);
     void setScan(const QVector<ScanPoint> &scan);
+    void setDeskewedLidar(const LidarFrame& frame);
+    void clearLidar();
     void setPlan(const PlanningResult& plan);
     void setRobotPose(double x, double y, double heading);
     void clearPrediction();
@@ -47,6 +51,7 @@ protected:
 private:
     ImageView   *m_view;
     ParkingView *m_parking;
+    CameraLidarView *m_lidarView;
     GestureControlView *m_gesture;
     QPushButton *m_stopStart;
     QPushButton *m_lidar;
