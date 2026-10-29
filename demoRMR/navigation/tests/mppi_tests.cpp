@@ -9,7 +9,14 @@ namespace {
 #include "mppi_demo_fixtures.hpp"
 void check(bool condition, const char* text) { if (!condition) throw std::runtime_error(text); }
 void near(double a, double b, const char* text) { check(std::abs(a - b) < 1e-8, text); }
-MotionLimits limits() { MotionLimits result; result.max_forward = 1; result.max_angular = 1.5; return result; }
+MotionLimits limits()
+{
+    MotionLimits result;
+    result.max_forward = result.max_reverse = 1;
+    result.max_angular = 1.5;
+    result.angular_acceleration = 2; // Fixed browser fixture dynamics.
+    return result;
+}
 Costmap makeMap(bool wall = false)
 {
     OccupancyGrid grid;

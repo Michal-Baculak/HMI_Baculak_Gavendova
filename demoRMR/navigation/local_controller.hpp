@@ -26,6 +26,7 @@ struct ControllerResult {
     double heading_error = 0;
     double score = 0;
     bool recovering = false;
+    bool hard_escape = false;
     int evaluated_samples = 0;
     int valid_samples = 0;
     int iterations = 0;

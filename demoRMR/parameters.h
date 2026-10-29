@@ -42,11 +42,11 @@ struct CostmapConfig {
 
 struct MotionLimits {
     double max_forward = 0.7;
-    double max_reverse = 1.0;
+    double max_reverse = 0.7;
     double max_angular = 1.0;
     double acceleration = 0.6;
     double braking = 0.8;
-    double angular_acceleration = 2.0;
+    double angular_acceleration = 10.0;
     double max_wheel_speed = 0.0; // m/s; zero disables the differential-drive constraint.
     double wheel_separation = 0.23;
 };
@@ -99,8 +99,8 @@ struct MppiConfig {
 
 // Gesture recognition and hand-to-velocity response.
 // Total screen proportion used for control, centered on the hand's closure position.
-constexpr double LEFT_HAND_CONTROL_SPAN = 0.3;
-constexpr double RIGHT_HAND_CONTROL_SPAN = 0.3;
+constexpr double LEFT_HAND_CONTROL_SPAN = 0.2;
+constexpr double RIGHT_HAND_CONTROL_SPAN = 0.2;
 
 enum class VelocityProfile
 {
@@ -249,6 +249,15 @@ const int    kSectors      = 360 / kSectorDeg;
 } // namespace parameters
 
 namespace parameters {
+namespace escape {
+constexpr bool enabled = true;
+constexpr double max_linear = 0.05; // m/s, requested direction only.
+constexpr double max_angular = 0.3; // rad/s, circular footprint.
+constexpr double max_measured_linear = 0.15; // Entry guard; prediction keeps actual velocity.
+constexpr double max_measured_angular = 0.6;
+constexpr double prediction_seconds = 0.5;
+constexpr double check_step = 0.02;
+}
 namespace control {
 constexpr double MAX_VEL = 1.0, MIN_VEL = -1.0; // Human linear request bounds, m/s.
 constexpr double MAX_ANG_VEL = 1.0, MIN_ANG_VEL = -1.0; // Human yaw bounds, rad/s.
@@ -273,7 +282,6 @@ constexpr double pose_history_seconds = 3.0;
 constexpr double pose_interpolation_gap = 0.1;
 constexpr double clock_max_skew = 1.0;
 constexpr int clock_reset_samples = 5;
-constexpr double clock_reset_start_window = 10.0;
 constexpr double clock_reset_max_interval = 0.25;
 constexpr double clock_reset_jitter = 0.05;
 }

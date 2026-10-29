@@ -81,7 +81,8 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
     navigation::WheelSample sample;
     navigation::TimestampConverter candidate_clock = clock_;
     const double received = std::chrono::duration<double>(receiveTime(received_ns).time_since_epoch()).count();
-    bool clock_valid = candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp);
+    bool clock_valid = candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp) &&
+        (!odometry_.initialized() || sample.timestamp > odometry_.state().timestamp);
     if (!clock_valid && recoverClockReset(data.synctimestamp, received)) {
         candidate_clock = clock_;
         clock_valid = candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp);
@@ -126,12 +127,12 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
 
 bool NavigationWorker::recoverClockReset(quint32 raw, double received)
 {
-    // A genuine restart begins close to zero and advances with host receive time.
-    // LiDAR timestamps alone and isolated corrupt robot packets cannot reset us.
-    auto preview = clock_;
-    const double converted = preview.toSeconds(raw);
-    if (!odometry_.initialized() || raw * settings_.seconds_per_tick > parameters::timing::clock_reset_start_window ||
-        converted >= odometry_.state().timestamp - parameters::timing::clock_max_skew) {
+    // Called when a robot sample fails clock consistency or monotonicity.
+    // Confirm a coherent replacement epoch in the raw robot counter itself.
+    // Signed wraparound interpretation cannot tell us the direction of a reset,
+    // and the first received packet need not be near zero after a device restart.
+    // Normal uint32 rollover already passes the converter and never comes here.
+    if (!odometry_.initialized()) {
         clock_reset_samples_ = 0;
         return false;
     }

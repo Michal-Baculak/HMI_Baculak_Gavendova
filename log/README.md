@@ -69,9 +69,11 @@ time, allowing up to one second of skew for delayed scans and jitter. Implausibl
 forward/backward jumps are rejected before clock, encoder, pose or map updates.
 `timestamp_rejected` records contain the stream and raw timestamp. A rejected
 LiDAR packet cannot partially advance the shared clock. The next valid packet
-resumes processing. A real clock restart is confirmed by five consecutive robot
-samples near the beginning of the new clock (within ten seconds) whose progress
-matches host receive time. Recovery sends zero, invalidates plans and the old map,
+resumes processing. After a clock discontinuity, a replacement epoch is confirmed
+by five consecutive robot-counter samples whose progress matches host receive
+time. Confirmation does not depend on the sign of the unwrapped jump or on how
+close the first received counter value is to zero. Ordinary uint32 rollover stays
+continuous and does not reset navigation. Recovery sends zero, invalidates plans and the old map,
 clears pose history, and re-seeds encoders while preserving the last known pose.
 Fresh scans rebuild deskewing coverage automatically. `clock_reset` records mark
 the new navigation generation. Isolated outliers and LiDAR packets cannot trigger

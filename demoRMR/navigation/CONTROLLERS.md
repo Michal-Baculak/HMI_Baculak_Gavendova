@@ -54,6 +54,20 @@ selected configuration but does not compute live control.
 
 ## Shared geometry and execution
 
+Restricted hard-cost escape is handled by `hard_escape.cpp` before either live
+controller. It follows the human request at up to 0.05 m/s and 0.3 rad/s while
+the starting pose is hard-blocked. Original occupied cells may only get farther
+away; swept motion cannot introduce a new occupied overlap. Unknown cells, map
+boundaries and an occupied robot centre receive no exception. The circular
+footprint may rotate without increasing overlap. A predicted braking continuation
+must obey the same checks, and the executor rechecks against the newest map.
+Release and stale data still stop immediately. Once normal hard clearance is
+restored, regular MPPI/DWA resumes. Recovery never edits occupancy evidence.
+`parameters::escape` in `parameters.h` holds the limits and enable switch.
+Plans/decisions identify `controller: escape` and `hard_escape: true` for logging.
+This is a restricted recovery from existing overlap, not a claim that a starting
+physical collision is safe. If no improving direction exists, control stays stopped.
+
 Live Kobuki settings enable a 0.7 m/s wheel-speed limit using the configured
 encoder wheel separation (default 0.23 m). Commands use v_left = v - w*b/2 and
 v_right = v + w*b/2; if either exceeds the limit, both v and w are scaled by

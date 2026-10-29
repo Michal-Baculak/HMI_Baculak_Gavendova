@@ -1,4 +1,5 @@
 #include "controller_selection.hpp"
+#include "hard_escape.hpp"
 #include <cmath>
 #include <deque>
 #include <iostream>
@@ -6,6 +7,14 @@
 #include <stdexcept>
 
 using namespace navigation;
+
+MotionLimits testLimits()
+{
+    MotionLimits limits;
+    limits.max_reverse = 1;
+    limits.angular_acceleration = 2; // Fixed regression dynamics, independent of tuning defaults.
+    return limits;
+}
 
 void check(bool condition, const char* message)
 {
@@ -39,7 +48,7 @@ RobotState plantStep(RobotState state, const VelocityCommand& command, double dt
 
 void testCapturedSpin(ControllerKind kind)
 {
-    MotionLimits limits;
+    MotionLimits limits = testLimits();
     limits.max_forward = 1;
     limits.max_angular = 1.5;
     MppiConfig config;
@@ -81,7 +90,7 @@ void testCapturedSpin(ControllerKind kind)
 
 void testCommandRamp()
 {
-    MotionLimits limits;
+    MotionLimits limits = testLimits();
     VelocityCommand previous;
     VelocityCommand target;
     target.linear = 0.8;
@@ -147,7 +156,7 @@ void checkWheels(const VelocityCommand& command, const MotionLimits& limits)
 
 void testWheelLimits()
 {
-    MotionLimits limits;
+    MotionLimits limits = testLimits();
     limits.max_forward = limits.max_reverse = 1;
     limits.max_angular = 1.5;
     limits.max_wheel_speed = 0.7;
@@ -213,12 +222,83 @@ void testWheelLimits()
     }
 }
 
+Costmap escapeMap(bool unknown = false, bool rear_obstacle = false)
+{
+    OccupancyGrid grid;
+    grid.width = grid.height = 400;
+    grid.resolution = 0.025;
+    grid.origin_x = grid.origin_y = -5;
+    grid.cells.assign(160000, CellState::Free);
+    for (int y = 120; y < 280; ++y) grid.cells[y * grid.width + 200] = CellState::Occupied;
+    if (unknown) grid.cells[200 * grid.width + 195] = CellState::Unknown;
+    if (rear_obstacle) grid.cells[200 * grid.width + 189] = CellState::Occupied;
+    CostmapConfig config;
+    config.robot_radius = 0.12;
+    config.hard_margin = config.soft_inflation = 0;
+    return CostmapBuilder(config).build(grid);
+}
+
+void testHardEscape()
+{
+    auto map = escapeMap();
+    MotionLimits limits = testLimits();
+    RobotState state;
+    state.pose.x = -0.1;
+    state.pose.y = 0.0125;
+    check(map.costAt(state.pose.x, state.pose.y) >= 1, "Escape fixture starts in hard inflation");
+    VelocityCommand away;
+    away.linear = -0.5;
+    const auto escape = hardEscapePlan(state, away, VelocityCommand(), limits, map, 0.03);
+    check(escape.hard_escape && escape.plan.status == PlanStatus::Valid && escape.command.linear < 0 &&
+        std::abs(escape.command.linear) <= parameters::escape::max_linear, "Hard overlap permits a bounded retreat");
+    check(safeHardEscapeCommand(state, escape.command, map, limits, 0.2), "Final escape guard accepts the retreat");
+    VelocityCommand toward;
+    toward.linear = 0.5;
+    check(hardEscapePlan(state, toward, VelocityCommand(), limits, map, 0.03).plan.status == PlanStatus::Blocked,
+        "Hard escape cannot deepen existing overlap");
+    check(hardEscapePlan(state, away, VelocityCommand(), limits, escapeMap(false, true), 0.03).plan.status == PlanStatus::Blocked,
+        "Escape cannot introduce overlap with a new obstacle behind the robot");
+    check(hardEscapePlan(state, away, VelocityCommand(), limits, escapeMap(true), 0.03).plan.status == PlanStatus::Blocked,
+        "Unknown footprint cells cannot receive an escape allowance");
+    VelocityCommand turn;
+    turn.angular = 1;
+    const auto rotation = hardEscapePlan(state, turn, VelocityCommand(), limits, map, 0.03);
+    check(rotation.plan.status == PlanStatus::Valid && rotation.command.linear == 0 &&
+        rotation.command.angular > 0 && rotation.command.angular <= parameters::escape::max_angular,
+        "Circular footprint can rotate slowly without changing overlap");
+    const auto released = hardEscapePlan(state, VelocityCommand(), escape.command, limits, map, 0.03);
+    check(released.command.linear == 0 && released.command.angular == 0, "Release stops hard escape immediately");
+    RobotState fast = state;
+    fast.linear_velocity = -0.3;
+    check(hardEscapePlan(fast, away, VelocityCommand(), limits, map, 0.03).plan.status == PlanStatus::Blocked,
+        "Escape waits for excessive measured motion to stop");
+    auto changed_map = escapeMap(true);
+    check(!safeHardEscapeCommand(state, escape.command, changed_map, limits, 0.2),
+        "Final guard rejects newly observed unknown space");
+    VelocityCommand previous;
+    bool cleared = false;
+    for (int i = 0; i < 100; ++i) {
+        if (map.costAt(state.pose.x, state.pose.y) < 1) { cleared = true; break; }
+        const auto next = hardEscapePlan(state, away, previous, limits, map, 0.03);
+        check(next.plan.status == PlanStatus::Valid, "Repeated hard escape remains improving");
+        state = advanceMotion(state, next.command, limits, 0.03);
+        previous = next.command;
+    }
+    check(cleared, "Improving escape eventually reaches normal free cost");
+    MppiConfig config;
+    config.samples = 32;
+    config.time_budget_ms = 0;
+    check(MppiController(config).compute(state, away, limits, map, 0.03).plan.status == PlanStatus::Valid,
+        "Normal MPPI control can resume after escape");
+}
+
 int main()
 {
     try {
+        testHardEscape();
         testWheelLimits();
         testCommandRamp();
-        MotionLimits limits;
+        MotionLimits limits = testLimits();
         VelocityCommand excessive;
         excessive.linear = 12;
         excessive.angular = -4;

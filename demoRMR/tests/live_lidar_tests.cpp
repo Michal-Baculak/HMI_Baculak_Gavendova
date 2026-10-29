@@ -187,7 +187,7 @@ void testRejectedClockRecovery()
     check(frames == 1, "Deskewing resumes automatically after rejected timestamps");
 }
 
-void testDeviceClockRestart()
+void testDeviceClockRestart(std::uint32_t original_counter, std::uint32_t restarted_counter)
 {
     NavigationWorker worker;
     NavigationSnapshot latest;
@@ -199,23 +199,23 @@ void testDeviceClockRestart()
     QObject::connect(&worker, &NavigationWorker::lidarReady, [&](const LidarFrame&) { ++frames; });
     const qint64 host = 100000000000LL;
     TKobukiData data = {};
-    data.synctimestamp = 100000000;
+    data.synctimestamp = original_counter;
     worker.processRobot(data, host);
     data.synctimestamp += 30000;
     data.EncoderLeft = data.EncoderRight = 100;
     worker.processRobot(data, host + 30000000);
-    worker.processLidar(scanAt(100015000), host + 30000000);
+    worker.processLidar(scanAt(original_counter + 15000), host + 30000000);
     check(frames == 1 && latest.costmap, "Pre-restart map is populated");
     const auto pose = latest.state.pose;
     // A zero packet on its own must not trigger recovery.
     data.synctimestamp = 0;
     worker.processRobot(data, host + 60000000);
     check(resets == 0, "An isolated zero timestamp cannot reset navigation");
-    data.synctimestamp = 100090000;
+    data.synctimestamp = original_counter + 90000;
     worker.processRobot(data, host + 90000000);
     check(resets == 0, "Normal data cancels restart confirmation");
     for (int i = 0; i < 5; ++i) {
-        data.synctimestamp = 20587 + i * 30000;
+        data.synctimestamp = restarted_counter + i * 30000;
         data.EncoderLeft = data.EncoderRight = static_cast<unsigned short>(30000 + i * 100);
         worker.processRobot(data, host + 120000000 + qint64(i) * 30000000);
         if (i < 4) check(resets == 0, "Restart requires five coherent robot timestamps");
@@ -224,6 +224,8 @@ void testDeviceClockRestart()
         "Confirmed reset changes generation and invalidates old map");
     check(std::abs(latest.state.pose.x - pose.x) < 1e-9 && latest.state.linear_velocity == 0,
         "Clock restart preserves last pose without integrating reset encoders");
+    worker.processLidar(scanAt(original_counter + 105000), host + 250000000);
+    check(frames == 1 && !latest.costmap, "Delayed old-epoch scan cannot repopulate the reset map");
     const auto before = latest.state.timestamp;
     data.synctimestamp += 30000;
     data.EncoderLeft += 100;
@@ -232,6 +234,29 @@ void testDeviceClockRestart()
     worker.processLidar(scanAt(data.synctimestamp - 15000), host + 270000000);
     check(frames == 2 && latest.costmap && latest.state.timestamp > before,
         "Deskewing and map publication resume in the new clock epoch");
+}
+
+void testCounterRollover()
+{
+    NavigationWorker worker;
+    NavigationSnapshot latest;
+    int resets = 0;
+    QObject::connect(&worker, &NavigationWorker::snapshotReady,
+        [&](const NavigationSnapshot& snapshot) { latest = snapshot; });
+    QObject::connect(&worker, &NavigationWorker::acquisitionClockReset, [&](quint64) { ++resets; });
+    TKobukiData data = {};
+    const qint64 host = 100000000000LL;
+    data.synctimestamp = 0xffff0000u;
+    worker.processRobot(data, host);
+    data.synctimestamp += 30000u;
+    data.EncoderLeft = data.EncoderRight = 100;
+    worker.processRobot(data, host + 30000000);
+    data.synctimestamp += 60000u; // Natural uint32 rollover.
+    data.EncoderLeft = data.EncoderRight = 200;
+    worker.processRobot(data, host + 90000000);
+    check(resets == 0 && latest.generation == 0 && std::abs(latest.state.timestamp - 0.09) < 1e-9,
+        "Natural counter rollover is continuous and does not reset navigation");
+    check(latest.state.pose.x > 0.01, "Rollover retains encoder continuity");
 }
 
 void testNoReturnClearing()
@@ -430,7 +455,11 @@ int main(int argc, char** argv)
         testMicrosecondDefault();
         testLiveAdapter();
         testRejectedClockRecovery();
-        testDeviceClockRestart();
+        testDeviceClockRestart(100000000u, 20587u); // Reset looks backward after unwrapping.
+        testDeviceClockRestart(3000000000u, 20587u); // Same reset looks forward after unwrapping.
+        testDeviceClockRestart(3000000000u, 15000000u); // First received packet is 15 s into the new epoch.
+        testDeviceClockRestart(500000u, 20587u); // Short reset stays inside the clock-skew allowance.
+        testCounterRollover();
         testNoReturnClearing();
         testMapRendering();
         testJoystick();

@@ -23,6 +23,8 @@ void near(double actual, double expected, const char* message)
 MotionLimits limits()
 {
     MotionLimits result;
+    result.max_reverse = 1.0;
+    result.angular_acceleration = 2.0; // Fixed browser fixture dynamics, independent of tuning defaults.
     result.max_forward = 1;
     result.max_angular = 1.5;
     return result;

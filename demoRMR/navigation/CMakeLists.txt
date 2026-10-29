@@ -17,6 +17,7 @@ add_library(navigation_layers STATIC
     trajectory_planner.hpp trajectory_planner.cpp
     dwa_controller.hpp dwa_controller.cpp
     local_controller.hpp local_controller.cpp
+    hard_escape.hpp hard_escape.cpp
     mppi_controller.hpp mppi_controller.cpp
     controller_selection.hpp controller_selection.cpp
 )

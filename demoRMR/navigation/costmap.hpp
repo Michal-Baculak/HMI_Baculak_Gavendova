@@ -20,6 +20,7 @@ struct Costmap {
     std::vector<float> obstacle_clearance;
     std::vector<float> clearance; // Includes unknown space and map boundary.
     std::vector<float> costs; // -1 unknown, 1 hard forbidden, [0,1) soft/free.
+    std::vector<CellState> observed_cells; // Original evidence for restricted hard-cost escape.
 
     // Unknown, outside-map, and nonfinite queries are always forbidden.
     float costAt(double x, double y, double extra_clearance = 0.0) const;

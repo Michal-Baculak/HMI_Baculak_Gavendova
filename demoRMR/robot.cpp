@@ -1,5 +1,6 @@
 #include "robot.h"
 #include "controller.hpp"
+#include "navigation/hard_escape.hpp"
 #include <algorithm>
 #include <QTimer>
 #include <cmath>
@@ -302,13 +303,18 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     }
     const bool released = std::abs(intent.linear) < 1e-6 && std::abs(intent.angular) < 1e-6;
     local_controller_->setAppliedCommand(last_applied_command_);
-    const navigation::ControllerResult selected = local_controller_->compute(
-        snapshot.state, intent, limits, *snapshot.costmap, dt);
+    navigation::ControllerResult selected;
+    if (parameters::escape::enabled && snapshot.costmap->costAt(snapshot.state.pose.x, snapshot.state.pose.y) >= 1) {
+        local_controller_->reset();
+        selected = navigation::hardEscapePlan(snapshot.state, intent, last_applied_command_, limits, *snapshot.costmap, dt);
+    } else {
+        selected = local_controller_->compute(snapshot.state, intent, limits, *snapshot.costmap, dt);
+    }
     command_plan_id_ = ++logged_plan_id_;
     QJsonArray controls;
     for (const auto& control : selected.controls) controls.append(QJsonArray{control.linear, control.angular});
     QJsonObject selection;
-    if (navigation_settings_.controller == navigation::ControllerKind::Mppi) {
+    if (!selected.hard_escape && navigation_settings_.controller == navigation::ControllerKind::Mppi) {
         const char* source = "none";
         if (selected.plan.status == navigation::PlanStatus::Valid) {
             source = selected.used_safe_sample ? "best_safe_sample" : "weighted_mean";
@@ -322,14 +328,15 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
             {"angular_noise", navigation_settings_.mppi.angular_noise}};
     }
     navigation_log_.write({{"type", "plan"}, {"id", double(command_plan_id_)},
-        {"controller", navigation_settings_.controller == navigation::ControllerKind::Mppi ? "mppi" : "dwa"},
+        {"controller", selected.hard_escape ? "escape" :
+            (navigation_settings_.controller == navigation::ControllerKind::Mppi ? "mppi" : "dwa")},
         {"generation", double(snapshot.generation)}, {"state", loggedState(snapshot.state)},
         {"state_received_time", std::chrono::duration<double>(snapshot.robot_received.time_since_epoch()).count()},
         {"dt", dt}, {"intent", QJsonArray{intent.linear, intent.angular}},
         {"command", QJsonArray{selected.command.linear, selected.command.angular}},
         {"controls", controls}, {"path", loggedPath(selected.plan.trajectory)},
         {"reference", loggedPath(selected.plan.reference)}, {"reason", QString::fromStdString(selected.plan.reason)},
-        {"compute_ms", selected.plan.milliseconds}, {"recovering", selected.recovering},
+        {"compute_ms", selected.plan.milliseconds}, {"recovering", selected.recovering}, {"hard_escape", selected.hard_escape},
         {"score", selected.score}, {"position_error", selected.position_error},
         {"heading_error", selected.heading_error}, {"valid_samples", selected.valid_samples},
         {"evaluated_samples", selected.evaluated_samples},
@@ -375,7 +382,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     // A released control requests a firmware stop. Rebuilding a small braking
     // step from measured velocity on every callback can keep requesting motion
     // while delayed odometry still reports the previous velocity.
-    command = navigation::controllerSetpoint(latest.state, intent, selected, limits);
+    command = selected.hard_escape ? selected.command : navigation::controllerSetpoint(latest.state, intent, selected, limits);
     if (released) {
         local_controller_->reset();
         return navigation::VelocityCommand();
@@ -387,14 +394,21 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         command = navigation::rampCommand(last_applied_command_, command, limits, dt);
     }
     const double reaction = config.command_latency + execution_odom_age + dt;
-    const bool allowed = selected.recovering && selected.plan.status == navigation::PlanStatus::Valid ?
-        navigation::safeRecoveryCommand(latest.state, command, *latest.costmap, limits, config, reaction) :
-        navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction);
+    bool allowed = false;
+    if (selected.hard_escape && selected.plan.status == navigation::PlanStatus::Valid) {
+        allowed = navigation::safeHardEscapeCommand(latest.state, command, *latest.costmap, limits, reaction);
+    } else if (selected.recovering && selected.plan.status == navigation::PlanStatus::Valid) {
+        allowed = navigation::safeRecoveryCommand(latest.state, command, *latest.costmap, limits, config, reaction);
+    } else {
+        allowed = navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction);
+    }
     if (!allowed) {
         local_controller_->reset();
         command = navigation::VelocityCommand();
-        status = "Assisted: stop requested; final cost/collision check rejected velocity setpoint";
-        if (!navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction, true)) {
+        if (selected.hard_escape) status = selected.plan.status == navigation::PlanStatus::Valid ?
+            "Escape stopped: final overlap check rejected motion" : QString::fromStdString(selected.plan.reason);
+        else status = "Assisted: stop requested; final cost/collision check rejected velocity setpoint";
+        if (!selected.hard_escape && !navigation::safeCommand(latest.state, command, *latest.costmap, limits, config, reaction, true)) {
             command = navigation::VelocityCommand();
             status = latest.costmap->costAt(latest.state.pose.x, latest.state.pose.y) >= 1.0f ?
                 "Assisted: stop requested; current footprint is in hard inflation or unknown space" :

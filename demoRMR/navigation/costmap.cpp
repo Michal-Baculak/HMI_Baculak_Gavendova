@@ -120,6 +120,7 @@ Costmap CostmapBuilder::build(const OccupancyGrid& map) const
     result.soft_inflation = config_.soft_inflation;
     result.cost_decay = config_.cost_decay;
     result.costs.resize(map.cells.size());
+    result.observed_cells = map.cells;
     result.obstacle_clearance.resize(map.cells.size());
     result.clearance.resize(map.cells.size());
     const std::vector<double> obstacle_distance = squaredDistances(map, false);
