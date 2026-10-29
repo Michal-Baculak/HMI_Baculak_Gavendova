@@ -198,6 +198,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
         painter.setPen(Qt::NoPen);
         painter.setBrush(c.point);
         for (const auto& ray : m_lidarFrame.corrected.rays) {
+            if (!ray.hit) continue;
             painter.drawEllipse(odomToScreen.map(QPointF(ray.endpoint.x, ray.endpoint.y)), 2.0, 2.0);
         }
         painter.restore();

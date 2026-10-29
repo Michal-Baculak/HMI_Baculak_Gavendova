@@ -4,6 +4,18 @@
 
 namespace navigation {
 
+struct CandidateDiagnostics {
+    bool evaluated = false;
+    bool valid = false;
+    std::string reason = "not_evaluated";
+    double score = 0; // Complete score only when valid.
+    double position_cost = 0, heading_cost = 0, speed_cost = 0, map_cost = 0, smooth_cost = 0;
+    VelocityCommand first_command;
+    double mean_linear = 0;
+    double check_time = 0; // Start of the failed check; braking failure may occur later.
+    double raw_cost = 0, padded_cost = 0, allowed_cost = 0, padding = 0;
+};
+
 struct ControllerResult {
     PlanResult plan; // Reference and selected prediction; never a tracking request.
     VelocityCommand command; // Hardware velocity setpoint, not a predicted measured velocity.
@@ -20,6 +32,7 @@ struct ControllerResult {
     double effective_samples = 0;
     bool budget_hit = false;
     bool used_safe_sample = false;
+    CandidateDiagnostics human_candidate, best_candidate, mean_candidate;
 };
 
 // Single-owner, no hardware/Qt. Call reset after discontinuities or rejected output.

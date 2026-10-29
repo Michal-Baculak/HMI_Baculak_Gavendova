@@ -23,6 +23,8 @@ struct DeskewConfig {
     Pose2D laser_in_base;
     double min_range = 0.05;
     double max_range = 12.0;
+    bool clear_no_return = false; // Interpret explicit zero/+infinity returns as free rays.
+    double no_return_range = 2.0; // Clear only this far, not the sensor's nominal maximum.
 };
 
 struct MapperConfig {
@@ -133,10 +135,12 @@ struct NavigationSettings {
         deskew.laser_in_base.heading = 0;
         deskew.min_range = 0.05;
         deskew.max_range = 12.0;
+        deskew.clear_no_return = true;
+        deskew.no_return_range = 2.0;
 
         // Rolling map and footprint inflation.
         mapping.size_meters = 10.0;
-        mapping.resolution = 0.025;
+        mapping.resolution = 0.04;
         mapping.observation_lifetime = 4.9;
         inflation.robot_radius = 0.12;
         inflation.hard_margin = 0.0;

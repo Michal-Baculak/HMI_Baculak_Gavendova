@@ -26,6 +26,28 @@ QJsonArray loggedPath(const navigation::Trajectory& trajectory)
     for (const auto& state : trajectory.states) result.append(loggedState(state));
     return result;
 }
+
+QJsonObject loggedCandidate(const navigation::CandidateDiagnostics& candidate)
+{
+    QJsonObject result{{"evaluated", candidate.evaluated}};
+    if (!candidate.evaluated) return result;
+    result["valid"] = candidate.valid;
+    result["reason"] = QString::fromStdString(candidate.reason);
+    result["first_command"] = QJsonArray{candidate.first_command.linear, candidate.first_command.angular};
+    result["score"] = candidate.valid ? QJsonValue(candidate.score) : QJsonValue(QJsonValue::Null);
+    if (candidate.valid) {
+        result["mean_linear"] = candidate.mean_linear;
+        result["costs"] = QJsonObject{{"position", candidate.position_cost}, {"heading", candidate.heading_cost},
+            {"speed", candidate.speed_cost}, {"map", candidate.map_cost}, {"smooth", candidate.smooth_cost}};
+    } else {
+        result["check_time"] = candidate.check_time;
+        result["raw_cost"] = candidate.raw_cost;
+        result["padded_cost"] = candidate.padded_cost;
+        result["allowed_cost"] = candidate.allowed_cost;
+        result["padding"] = candidate.padding;
+    }
+    return result;
+}
 }
 
 robot::robot(QObject *parent) : QObject(parent)
@@ -285,6 +307,20 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     command_plan_id_ = ++logged_plan_id_;
     QJsonArray controls;
     for (const auto& control : selected.controls) controls.append(QJsonArray{control.linear, control.angular});
+    QJsonObject selection;
+    if (navigation_settings_.controller == navigation::ControllerKind::Mppi) {
+        const char* source = "none";
+        if (selected.plan.status == navigation::PlanStatus::Valid) {
+            source = selected.used_safe_sample ? "best_safe_sample" : "weighted_mean";
+        }
+        selection = {{"human", loggedCandidate(selected.human_candidate)},
+            {"best", loggedCandidate(selected.best_candidate)}, {"mean", loggedCandidate(selected.mean_candidate)},
+            {"source", source},
+            {"iterations", selected.iterations}, {"effective_samples", selected.effective_samples},
+            {"temperature", navigation_settings_.mppi.temperature},
+            {"linear_noise", navigation_settings_.mppi.linear_noise},
+            {"angular_noise", navigation_settings_.mppi.angular_noise}};
+    }
     navigation_log_.write({{"type", "plan"}, {"id", double(command_plan_id_)},
         {"controller", navigation_settings_.controller == navigation::ControllerKind::Mppi ? "mppi" : "dwa"},
         {"generation", double(snapshot.generation)}, {"state", loggedState(snapshot.state)},
@@ -300,7 +336,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         {"motion_limits", QJsonArray{limits.max_forward, limits.max_reverse, limits.max_angular,
             limits.acceleration, limits.braking, limits.angular_acceleration}},
         {"max_wheel_speed", limits.max_wheel_speed}, {"wheel_separation", limits.wheel_separation},
-        {"budget_hit", selected.budget_hit}, {"safe_sample", selected.used_safe_sample}});
+        {"budget_hit", selected.budget_hit}, {"safe_sample", selected.used_safe_sample}, {"selection", selection}});
     const double computation_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count();
     // Fresh snapshots can arrive during planning. Validate execution against the
     // newest state/map, while the plan log retains its original prediction input.

@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -233,6 +234,69 @@ void testDeviceClockRestart()
         "Deskewing and map publication resume in the new clock epoch");
 }
 
+void testNoReturnClearing()
+{
+    NavigationWorker worker;
+    int frames = 0;
+    LidarFrame last;
+    QObject::connect(&worker, &NavigationWorker::lidarReady,
+        [&](const LidarFrame& frame) { ++frames; last = frame; });
+    TKobukiData data = {};
+    data.synctimestamp = 1000000;
+    worker.processRobot(data);
+    data.synctimestamp = 1030000;
+    worker.processRobot(data);
+    auto scan = scanAt(1015000);
+    scan.numberOfScans = 5;
+    for (int i = 1; i < 5; ++i) scan.Data[i] = scan.Data[0];
+    scan.Data[0].scanDistance = 0; // Explicit RPLIDAR no-return.
+    scan.Data[1].scanAngle = 90;
+    scan.Data[1].scanDistance = 800;
+    scan.Data[2].scanAngle = 180;
+    scan.Data[2].scanDistance = std::numeric_limits<float>::infinity();
+    scan.Data[3].scanAngle = 270;
+    scan.Data[3].scanDistance = -1; // Corrupt/invalid, not a no-return.
+    scan.Data[4].scanAngle = 45;
+    scan.Data[4].scanDistance = std::numeric_limits<float>::quiet_NaN();
+    worker.processLidar(scan);
+    check(frames == 1 && last.corrected.rays.size() == 3, "Only explicit no-returns become clearing rays");
+    check(!last.corrected.rays[0].hit && last.corrected.rays[1].hit && !last.corrected.rays[2].hit,
+        "No-return endpoints never become obstacle hits");
+    check(std::abs(last.corrected.rays[0].endpoint.x - 2.0) < 1e-9, "No-return clearing range is 2 m");
+    const auto cell = [&](double x, double y) {
+        int column = 0, row = 0;
+        check(last.map.worldToCell(x, y, column, row), "Clearing test point is inside map");
+        return last.map.cells[row * last.map.width + column];
+    };
+    check(cell(1, 0) == navigation::CellState::Free && cell(2, 0) == navigation::CellState::Free,
+        "No-return ray clears its path including the endpoint");
+    check(cell(2.3, 0) == navigation::CellState::Unknown, "No-return ray does not clear past 2 m");
+    check(cell(0, -0.8) == navigation::CellState::Occupied, "Real hit is still occupied");
+    check(cell(0, -1.5) == navigation::CellState::Unknown, "Real hit does not clear behind its obstacle");
+    check(cell(0, 1) == navigation::CellState::Unknown, "Invalid negative reading does not clear space");
+
+    scan = scanAt(1025000);
+    scan.numberOfScans = 2;
+    scan.Data[0].scanDistance = 0;
+    scan.Data[1] = scan.Data[0];
+    scan.Data[1].scanDistance = 1000;
+    worker.processLidar(scan);
+    check(frames == 2 && cell(1, 0) == navigation::CellState::Occupied,
+        "Real obstacle wins over overlapping no-return clearing in the same scan");
+
+    NavigationSettings settings;
+    settings.deskew.clear_no_return = false;
+    worker.configure(settings);
+    data.synctimestamp = 1000000;
+    worker.processRobot(data);
+    data.synctimestamp = 1030000;
+    worker.processRobot(data);
+    scan = scanAt(1015000);
+    scan.Data[0].scanDistance = 0;
+    worker.processLidar(scan);
+    check(frames == 2, "No-return interpretation can be disabled in parameters");
+}
+
 void testMapRendering()
 {
     LidarView view;
@@ -367,6 +431,7 @@ int main(int argc, char** argv)
         testLiveAdapter();
         testRejectedClockRecovery();
         testDeviceClockRestart();
+        testNoReturnClearing();
         testMapRendering();
         testJoystick();
         testPlanningWorkerAndPaths();

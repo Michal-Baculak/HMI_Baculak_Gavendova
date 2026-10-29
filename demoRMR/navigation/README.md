@@ -22,6 +22,13 @@ are -0.4 for free and +0.85 for hits, clamped to ±3. Evidence is applied once p
 cell per scan, and hits win same-scan conflicts. Classification thresholds are ±0.2;
 uncertain or expired evidence is unknown. Invalid beams do not clear cells.
 
+The live RPLIDAR preset treats explicit zero or positive-infinity ranges as
+no-return rays, clearing up to 2 m without marking an occupied endpoint. Configure
+`NavigationSettings::deskew.clear_no_return` and `deskew.no_return_range` in
+`../parameters.h`. Negative/NaN readings and missing beam angles do not imply
+free space. Clearing rays are deskewed normally and their synthetic endpoints
+are hidden from point displays. Real hits retain priority in same-scan conflicts.
+
 Observations age using acquisition time, including robot telemetry between scans.
 The UI receives map snapshots with accepted corrected scans and fades stale frames;
 stale data never becomes evidence of free space. This is local odometry mapping,

@@ -18,7 +18,41 @@ struct Candidate {
     Trajectory path;
     double score = 0;
     bool valid = false;
+    const char* reason = "valid";
+    double position_cost = 0, heading_cost = 0, speed_cost = 0, map_cost = 0, smooth_cost = 0;
+    double check_time = 0, padding = 0, check_speed = 0;
+    RobotState check_state;
 };
+
+CandidateDiagnostics diagnostics(const Candidate& candidate, const Costmap& map, const PlannerConfig& policy)
+{
+    CandidateDiagnostics result;
+    result.evaluated = true;
+    result.valid = candidate.valid;
+    result.reason = candidate.reason;
+    result.score = candidate.score;
+    result.position_cost = candidate.position_cost;
+    result.heading_cost = candidate.heading_cost;
+    result.speed_cost = candidate.speed_cost;
+    result.map_cost = candidate.map_cost;
+    result.smooth_cost = candidate.smooth_cost;
+    if (!candidate.controls.empty()) result.first_command = candidate.controls.front();
+    for (const auto& control : candidate.controls) result.mean_linear += control.linear;
+    if (!candidate.controls.empty()) result.mean_linear /= candidate.controls.size();
+    if (!candidate.valid) {
+        result.check_time = candidate.check_time;
+        result.padding = candidate.padding;
+        result.raw_cost = map.costAt(candidate.check_state.pose.x, candidate.check_state.pose.y);
+        result.padded_cost = map.costAt(candidate.check_state.pose.x, candidate.check_state.pose.y, candidate.padding);
+        result.allowed_cost = maximumCost(candidate.check_speed, policy);
+        if (result.reason == "step_clearance_or_cost") {
+            if (result.raw_cost >= 1) result.reason = "hard_or_unknown_at_step";
+            else if (result.padded_cost >= 1) result.reason = "swept_clearance_at_step";
+            else result.reason = "speed_cost_threshold_at_step";
+        }
+    }
+    return result;
+}
 }
 
 MppiController::MppiController(const MppiConfig& config, const PlannerConfig& policy)
@@ -132,9 +166,19 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
             candidate.controls[i] = control;
             const RobotState next = advanceMotion(current, control, limits, step);
             const double speed = std::max(std::abs(current.linear_velocity), std::abs(next.linear_velocity));
-            const bool allowed = result.recovering ? recoveryStep(current, next, map, policy_, step) && recoveryBrake(next, map, limits, policy_) :
-                admissible(next, map, policy_, speed * step, speed) && canBrake(next, map, limits, policy_);
-            if (!allowed) return candidate;
+            const bool step_allowed = result.recovering ? recoveryStep(current, next, map, policy_, step) :
+                admissible(next, map, policy_, speed * step, speed);
+            const bool brake_allowed = step_allowed && (result.recovering ? recoveryBrake(next, map, limits, policy_) :
+                canBrake(next, map, limits, policy_));
+            if (!brake_allowed) {
+                candidate.reason = "braking_continuation";
+                if (!step_allowed) candidate.reason = result.recovering ? "recovery_step" : "step_clearance_or_cost";
+                candidate.check_time = (i + 1) * step;
+                candidate.padding = speed * step;
+                candidate.check_speed = speed;
+                candidate.check_state = next;
+                return candidate;
+            }
             const RobotState& reference = result.plan.reference.states[i + 1];
             const double dx = next.pose.x - reference.pose.x;
             const double dy = next.pose.y - reference.pose.y;
@@ -142,8 +186,14 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
             const double dv = next.linear_velocity - intent.linear;
             const double change_v = next.linear_velocity - current.linear_velocity;
             const double change_w = next.angular_velocity - current.angular_velocity;
+            const double cell_cost = map.costAt(next.pose.x, next.pose.y);
+            candidate.position_cost += step * config_.position_weight * (dx * dx + dy * dy);
+            candidate.heading_cost += step * config_.heading_weight * dh * dh;
+            candidate.speed_cost += step * config_.speed_weight * dv * dv;
+            candidate.map_cost += step * config_.cost_weight * cell_cost;
+            candidate.smooth_cost += step * config_.smooth_weight * (change_v * change_v + change_w * change_w);
             candidate.score += step * (config_.position_weight * (dx * dx + dy * dy) + config_.heading_weight * dh * dh +
-                config_.speed_weight * dv * dv + config_.cost_weight * map.costAt(next.pose.x, next.pose.y) +
+                config_.speed_weight * dv * dv + config_.cost_weight * cell_cost +
                 config_.smooth_weight * (change_v * change_v + change_w * change_w));
             candidate.path.states.push_back(next);
             previous_control = control;
@@ -153,6 +203,8 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
         const double dy = projected.y - result.requested_pose.y;
         const double dh = angle(projected.heading - result.requested_pose.heading);
         candidate.score += config_.position_weight * (dx * dx + dy * dy) + config_.heading_weight * dh * dh;
+        candidate.position_cost += config_.position_weight * (dx * dx + dy * dy);
+        candidate.heading_cost += config_.heading_weight * dh * dh;
         candidate.valid = true;
         return candidate;
     };
@@ -176,6 +228,9 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
                 }
             }
             Candidate candidate = evaluate(controls);
+            if (sample == 1 || (iteration == 0 && sample == 0 && (!compatible || released))) {
+                result.human_candidate = diagnostics(candidate, map, policy_);
+            }
             ++result.evaluated_samples;
             if (!candidate.valid) continue;
             ++result.valid_samples;
@@ -208,6 +263,8 @@ ControllerResult MppiController::compute(const RobotState& state, const Velocity
             control.angular = clamp(control.angular, -limits.max_angular, limits.max_angular);
         }
         Candidate mean = evaluate(average);
+        result.best_candidate = diagnostics(best, map, policy_);
+        result.mean_candidate = diagnostics(mean, map, policy_);
         result.used_safe_sample = !mean.valid;
         selected = mean.valid ? std::move(mean) : best;
         nominal = selected.controls;

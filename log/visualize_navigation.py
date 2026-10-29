@@ -145,9 +145,24 @@ def main():
             error.plot(actual[:, 0] - state[0], np.hypot(actual[:, 1] - px, actual[:, 2] - py), color="tab:red")
         error.set(xlabel="Seconds after initial odometry sample", ylabel="Position error [m]", xlim=(0, max(duration, 0.1)))
         decision = decisions.get(plan["id"], {})
+        selection_text = ""
+        if plan.get("selection"):
+            selection = plan["selection"]
+            labels = []
+            for name in ("human", "best", "mean"):
+                candidate = selection[name]
+                if not candidate.get("evaluated"):
+                    labels.append(f"{name}: not evaluated")
+                elif candidate["valid"]:
+                    labels.append(f"{name}: score {candidate['score']:.4f}, v {candidate['first_command'][0]:.3f}")
+                else:
+                    labels.append(f"{name}: {candidate['reason']} at {candidate['check_time']:.2f}s")
+            selection_text = "\n" + " | ".join(labels) + f"\nSelection: {selection['source']}"
+            fig.subplots_adjust(top=0.76)
         fig.suptitle(f"{path.name}\nPlan {plan['id']} | {plan['controller'].upper()} | compute {plan['compute_ms']:.1f} ms | "
                      f"callback {plan['dt'] * 1000:.0f} ms\n{decision.get('reason', plan['reason'])}\n"
-                     "Later replans change the executed commands: one full predicted horizon is not committed.", fontsize=10)
+                     "Later replans change the executed commands: one full predicted horizon is not committed."
+                     + selection_text, fontsize=10)
         fig.canvas.draw_idle()
 
     if not args.save and len(plans) > 1:

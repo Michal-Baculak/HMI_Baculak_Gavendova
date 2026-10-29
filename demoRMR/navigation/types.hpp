@@ -32,7 +32,7 @@ struct LaserBeam {
     double timestamp = 0.0;
     double range = 0.0;
     double angle = 0.0;
-    // False only for a confirmed free-space return, never for an invalid return.
+    // False for a free-space ray (including explicitly configured no-return clearing).
     bool hit = true;
 };
 

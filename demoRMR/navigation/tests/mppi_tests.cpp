@@ -73,6 +73,12 @@ void testCommonContract()
         if (kind == ControllerKind::Dwa) {
             check(result.command.linear <= 0.6 * 0.03 + 1e-9, "DWA retains its reachable velocity window");
         } else {
+            check(result.human_candidate.evaluated && result.human_candidate.valid && result.best_candidate.valid &&
+                result.mean_candidate.valid, "Open-space selection diagnostics cover human, best and mean");
+            const auto& mean = result.mean_candidate;
+            near(mean.position_cost + mean.heading_cost + mean.speed_cost + mean.map_cost + mean.smooth_cost,
+                mean.score, "Diagnostic cost terms reproduce the total score");
+            near(result.score, mean.score, "Diagnostics preserve weighted-mean selection");
             near(result.command.linear, result.controls.front().linear, "MPPI sends the selected target, not predicted velocity");
             near(result.command.angular, result.controls.front().angular, "MPPI target yaw contract");
         }

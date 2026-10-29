@@ -422,7 +422,9 @@ public:
     void setFrame(const LidarFrame& frame)
     {
         m_points.clear();
-        for (const auto& ray : frame.corrected.rays) m_points.push_back(ray.endpoint);
+        for (const auto& ray : frame.corrected.rays) {
+            if (ray.hit) m_points.push_back(ray.endpoint);
+        }
         if (!m_poseAge.isValid()) m_pose = frame.reference_pose;
         m_scanAge.restart();
         update();

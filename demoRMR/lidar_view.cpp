@@ -183,7 +183,9 @@ void LidarView::paintEvent(QPaintEvent*)
             if (stale) painter.setOpacity(0.3);
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor(80, 235, 155));
-            for (const navigation::DeskewedRay& ray : frame_.corrected.rays) painter.drawEllipse(screen(ray.endpoint), 1.8, 1.8);
+            for (const navigation::DeskewedRay& ray : frame_.corrected.rays) {
+                if (ray.hit) painter.drawEllipse(screen(ray.endpoint), 1.8, 1.8);
+            }
         }
         painter.setOpacity(1.0);
         if (show_paths_) {

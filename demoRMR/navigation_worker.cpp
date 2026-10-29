@@ -184,7 +184,12 @@ void NavigationWorker::processLidar(const LaserMeasurement& data, qint64 receive
         }
         beam.range = input.scanDistance * 0.001;
         beam.angle = settings_.lidar_angle_sign * input.scanAngle * pi / 180.0;
-        // No-return values stay invalid; they are never converted to free rays.
+        const bool no_return = input.scanDistance == 0 ||
+            (std::isinf(input.scanDistance) && input.scanDistance > 0);
+        if (settings_.deskew.clear_no_return && no_return) {
+            beam.range = settings_.deskew.no_return_range;
+            beam.hit = false;
+        }
         pending.scan.beams.push_back(beam);
     }
     clock_ = candidate_clock;

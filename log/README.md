@@ -80,3 +80,30 @@ this recovery.
 Communication loss now latches the visible STOP state. After data returns, the
 connection label says "Stopped - press START"; one Start re-enables gestures.
 Skeleton updates while waiting for telemetry no longer switch to manual input.
+
+MPPI plans now include `selection.human`, `selection.best`, and `selection.mean`.
+Each evaluated candidate has validity, first command, and either a full score and
+weighted cost breakdown or rejection details. Invalid scores are null; partial
+scores must not be compared with valid trajectories. `human` means the bounded,
+recovery-adjusted request after actuator ramping, not the ideal reference arc.
+`best` is the best safe sample seen across iterations; `mean` is the last weighted
+average tested. Selection behavior is unchanged. Extra instrumentation can affect
+the number of samples evaluated within the existing soft sampling budget.
+
+Rejections distinguish hard/unknown space at a step, extra swept-clearance padding,
+speed-dependent cost tolerance, recovery rules, and braking continuation failure.
+For a braking rejection, `check_time` identifies the start of the braking check,
+not the eventual collision time. The actual sent command and final execution
+reason remain in the linked `decision` record.
+
+After a parking experiment, close the app and run:
+
+```powershell
+python log/analyze_selection.py --csv log/selection.csv
+python log/visualize_navigation.py
+```
+
+The summary prints candidate rejection counts and plans where the safe mean costs
+more than the best safe sample. The viewer shows selection scores and rejection
+reasons for the selected plan. Both commands accept an explicit capture filename.
+Existing captures cannot supply these new diagnostics retrospectively.

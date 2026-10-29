@@ -11,7 +11,9 @@ ScanDeskewer::ScanDeskewer(const DeskewConfig& config) : config_(config)
     if (!std::isfinite(config.min_range) || !std::isfinite(config.max_range) ||
         config.min_range <= 0.0 || config.max_range < config.min_range ||
         !std::isfinite(config.laser_in_base.x) || !std::isfinite(config.laser_in_base.y) ||
-        !std::isfinite(config.laser_in_base.heading)) {
+        !std::isfinite(config.laser_in_base.heading) ||
+        (config.clear_no_return && (!std::isfinite(config.no_return_range) ||
+            config.no_return_range < config.min_range || config.no_return_range > config.max_range))) {
         throw std::invalid_argument("Deskew ranges and laser mounting pose are invalid");
     }
 }
