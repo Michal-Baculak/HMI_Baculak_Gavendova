@@ -229,8 +229,8 @@ void testCameraLidar(CameraWindow& camera, const QString& output)
     ray.endpoint.y = 20.5;
     frame.corrected.rays.push_back(ray);
     camera.setDeskewedLidar(frame);
-    const double scale = std::min(inset->width() - 24, inset->height() - 66) / 6.0;
-    const QPointF center(inset->width() / 2.0, inset->height() / 2.0 - 5);
+    const double scale = std::min(inset->width() - 4, inset->height() - 4) / 6.0;
+    const QPointF center(inset->width() / 2.0, inset->height() / 2.0);
     const QPoint point = (center + QPointF(-0.5 * scale, -scale)).toPoint();
     check(hasColor(inset->grab().toImage(), point, Theme::instance().colors().point),
         "Camera inset shows corrected world points in the current robot frame");

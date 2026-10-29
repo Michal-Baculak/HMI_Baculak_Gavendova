@@ -102,6 +102,7 @@ signals:
     void mapCleared();
     void snapshotReady(const NavigationSnapshot& snapshot);
     void timestampRejected(const QString& stream, quint32 raw);
+    void acquisitionClockReset(quint64 generation);
 
 private slots:
     void processPendingScans();
@@ -124,5 +125,9 @@ private:
     unsigned dropped_scans_ = 0;
     double robot_interval_ = 0.0;
     bool robot_clock_rejected_ = false;
+    int clock_reset_samples_ = 0;
+    quint32 clock_reset_raw_ = 0;
+    double clock_reset_received_ = 0;
+    bool recoverClockReset(quint32 raw, double received);
     NavigationSnapshot snapshot_;
 };

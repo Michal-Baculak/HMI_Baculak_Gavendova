@@ -470,10 +470,7 @@ protected:
         painter.fillRect(rect(), colors.canvasBg);
         painter.setPen(colors.muted);
         painter.drawRect(rect().adjusted(0, 0, -1, -1));
-        QFont text = font();
-        text.setPixelSize(qMax(10, qRound(11 * Theme::instance().scale())));
-        painter.setFont(text);
-        const QRectF plot(12, 28, width() - 24, height() - 66);
+        const QRectF plot = QRectF(rect()).adjusted(2, 2, -2, -2);
         const QPointF center = plot.center();
         const double scale = std::min(plot.width(), plot.height()) / 6.0;
         const auto screen = [&](const navigation::Point2D& point) {
@@ -520,13 +517,6 @@ protected:
         painter.drawEllipse(center, 4, 4);
         painter.drawLine(center, center + QPointF(0, -10));
         painter.restore();
-        painter.setPen(stale ? colors.pointDanger : colors.muted);
-        painter.drawText(QRect(8, 4, width() - 16, 22), Qt::AlignLeft | Qt::AlignVCenter,
-            !m_scanAge.isValid() ? "LiDAR: waiting for deskewed scan" : stale ? "Deskewed LiDAR: outdated" : "Deskewed LiDAR | Forward up");
-        painter.setPen(QColor(100, 190, 255));
-        painter.drawText(8, height() - 22, "Dashed: request");
-        painter.setPen(QColor(80, 255, 180));
-        painter.drawText(8, height() - 7, "Solid: assisted | Grid: 1 m");
     }
 private:
     bool m_stopped = false;

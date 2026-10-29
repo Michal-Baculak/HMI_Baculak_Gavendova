@@ -60,6 +60,19 @@ robot::robot(QObject *parent) : QObject(parent)
     connect(navigation, &NavigationWorker::timestampRejected, this, [this](const QString& stream, quint32 raw) {
         navigation_log_.write({{"type", "timestamp_rejected"}, {"stream", stream}, {"raw", double(raw)}});
     }, Qt::DirectConnection);
+    connect(navigation, &NavigationWorker::acquisitionClockReset, this, [this](quint64 generation) {
+        std::lock_guard<std::mutex> lock(control_mutex_);
+        ++expected_navigation_generation_;
+        ++control_epoch_;
+        {
+            std::lock_guard<std::mutex> snapshot_lock(snapshot_mutex_);
+            navigation_snapshot_ = NavigationSnapshot();
+        }
+        local_controller_->reset();
+        controller.resetVelocity(0, 0);
+        if (received_robot_data_) setSpeed(0, 0);
+        navigation_log_.write({{"type", "clock_reset"}, {"generation", double(generation)}});
+    }, Qt::DirectConnection);
     connect(navigation, &NavigationWorker::displayReset, this, &robot::resetLidarDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::mapCleared, this, &robot::resetMapDisplay, Qt::QueuedConnection);
     connect(navigation, &NavigationWorker::snapshotReady, this, [this](const NavigationSnapshot& snapshot) {

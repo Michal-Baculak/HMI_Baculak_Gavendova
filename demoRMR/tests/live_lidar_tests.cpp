@@ -186,6 +186,53 @@ void testRejectedClockRecovery()
     check(frames == 1, "Deskewing resumes automatically after rejected timestamps");
 }
 
+void testDeviceClockRestart()
+{
+    NavigationWorker worker;
+    NavigationSnapshot latest;
+    int resets = 0;
+    int frames = 0;
+    QObject::connect(&worker, &NavigationWorker::snapshotReady,
+        [&](const NavigationSnapshot& snapshot) { latest = snapshot; });
+    QObject::connect(&worker, &NavigationWorker::acquisitionClockReset, [&](quint64) { ++resets; });
+    QObject::connect(&worker, &NavigationWorker::lidarReady, [&](const LidarFrame&) { ++frames; });
+    const qint64 host = 100000000000LL;
+    TKobukiData data = {};
+    data.synctimestamp = 100000000;
+    worker.processRobot(data, host);
+    data.synctimestamp += 30000;
+    data.EncoderLeft = data.EncoderRight = 100;
+    worker.processRobot(data, host + 30000000);
+    worker.processLidar(scanAt(100015000), host + 30000000);
+    check(frames == 1 && latest.costmap, "Pre-restart map is populated");
+    const auto pose = latest.state.pose;
+    // A zero packet on its own must not trigger recovery.
+    data.synctimestamp = 0;
+    worker.processRobot(data, host + 60000000);
+    check(resets == 0, "An isolated zero timestamp cannot reset navigation");
+    data.synctimestamp = 100090000;
+    worker.processRobot(data, host + 90000000);
+    check(resets == 0, "Normal data cancels restart confirmation");
+    for (int i = 0; i < 5; ++i) {
+        data.synctimestamp = 20587 + i * 30000;
+        data.EncoderLeft = data.EncoderRight = static_cast<unsigned short>(30000 + i * 100);
+        worker.processRobot(data, host + 120000000 + qint64(i) * 30000000);
+        if (i < 4) check(resets == 0, "Restart requires five coherent robot timestamps");
+    }
+    check(resets == 1 && latest.generation == 1 && latest.has_odometry && !latest.costmap,
+        "Confirmed reset changes generation and invalidates old map");
+    check(std::abs(latest.state.pose.x - pose.x) < 1e-9 && latest.state.linear_velocity == 0,
+        "Clock restart preserves last pose without integrating reset encoders");
+    const auto before = latest.state.timestamp;
+    data.synctimestamp += 30000;
+    data.EncoderLeft += 100;
+    data.EncoderRight += 100;
+    worker.processRobot(data, host + 270000000);
+    worker.processLidar(scanAt(data.synctimestamp - 15000), host + 270000000);
+    check(frames == 2 && latest.costmap && latest.state.timestamp > before,
+        "Deskewing and map publication resume in the new clock epoch");
+}
+
 void testMapRendering()
 {
     LidarView view;
@@ -319,6 +366,7 @@ int main(int argc, char** argv)
         testMicrosecondDefault();
         testLiveAdapter();
         testRejectedClockRecovery();
+        testDeviceClockRestart();
         testMapRendering();
         testJoystick();
         testPlanningWorkerAndPaths();

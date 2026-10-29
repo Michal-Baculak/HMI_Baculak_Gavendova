@@ -69,7 +69,13 @@ time, allowing up to one second of skew for delayed scans and jitter. Implausibl
 forward/backward jumps are rejected before clock, encoder, pose or map updates.
 `timestamp_rejected` records contain the stream and raw timestamp. A rejected
 LiDAR packet cannot partially advance the shared clock. The next valid packet
-resumes processing; a real device clock reset requires restarting navigation.
+resumes processing. A real clock restart is confirmed by five consecutive robot
+samples near the beginning of the new clock (within ten seconds) whose progress
+matches host receive time. Recovery sends zero, invalidates plans and the old map,
+clears pose history, and re-seeds encoders while preserving the last known pose.
+Fresh scans rebuild deskewing coverage automatically. `clock_reset` records mark
+the new navigation generation. Isolated outliers and LiDAR packets cannot trigger
+this recovery.
 
 Communication loss now latches the visible STOP state. After data returns, the
 connection label says "Stopped - press START"; one Start re-enables gestures.

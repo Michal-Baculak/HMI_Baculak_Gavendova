@@ -65,6 +65,7 @@ void NavigationWorker::configure(const NavigationSettings& settings)
     last_published_time_ = -1e100;
     robot_interval_ = 0.0;
     robot_clock_rejected_ = false;
+    clock_reset_samples_ = 0;
     const quint64 generation = snapshot_.generation + 1;
     snapshot_ = NavigationSnapshot();
     snapshot_.generation = generation;
@@ -80,12 +81,18 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
     navigation::WheelSample sample;
     navigation::TimestampConverter candidate_clock = clock_;
     const double received = std::chrono::duration<double>(receiveTime(received_ns).time_since_epoch()).count();
-    if (!candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp)) {
+    bool clock_valid = candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp);
+    if (!clock_valid && recoverClockReset(data.synctimestamp, received)) {
+        candidate_clock = clock_;
+        clock_valid = candidate_clock.toSecondsChecked(data.synctimestamp, received, sample.timestamp);
+    }
+    if (!clock_valid) {
         robot_clock_rejected_ = true;
         emit timestampRejected("robot", data.synctimestamp);
-        emit statusUpdated("Rejected implausible robot clock jump; waiting for a valid timestamp (restart navigation if the device clock reset)");
+        emit statusUpdated("Rejected robot clock discontinuity; waiting for valid data or confirmation of a device clock restart");
         return;
     }
+    clock_reset_samples_ = 0;
     sample.left_encoder = data.EncoderLeft;
     sample.right_encoder = data.EncoderRight;
     sample.has_gyro_heading = true;
@@ -115,6 +122,45 @@ void NavigationWorker::processRobot(const TKobukiData& data, qint64 received_ns)
     const navigation::Pose2D& pose = odometry_.state().pose;
     emit positionUpdated(pose.x, pose.y, pose.heading);
     processPendingScans();
+}
+
+bool NavigationWorker::recoverClockReset(quint32 raw, double received)
+{
+    // A genuine restart begins close to zero and advances with host receive time.
+    // LiDAR timestamps alone and isolated corrupt robot packets cannot reset us.
+    auto preview = clock_;
+    const double converted = preview.toSeconds(raw);
+    if (!odometry_.initialized() || raw * settings_.seconds_per_tick > 10.0 ||
+        converted >= odometry_.state().timestamp - 1.0) {
+        clock_reset_samples_ = 0;
+        return false;
+    }
+    const double host_delta = received - clock_reset_received_;
+    const double clock_delta = (static_cast<double>(raw) - clock_reset_raw_) * settings_.seconds_per_tick;
+    const bool progressing = clock_reset_samples_ > 0 && host_delta > 0 && host_delta <= 0.25 &&
+        clock_delta > 0 && clock_delta <= 0.25 && std::abs(clock_delta - host_delta) <= 0.05;
+    clock_reset_samples_ = progressing ? clock_reset_samples_ + 1 : 1;
+    clock_reset_raw_ = raw;
+    clock_reset_received_ = received;
+    if (clock_reset_samples_ < 5) return false;
+
+    const auto last_pose = odometry_.state().pose;
+    clock_.reset();
+    odometry_.reset(last_pose); // Re-seed encoders; never integrate across epochs.
+    poses_.clear();
+    pending_.clear();
+    mapper_ = navigation::LocalMapper(settings_.mapping);
+    last_published_time_ = -1e100;
+    robot_interval_ = 0;
+    const quint64 generation = snapshot_.generation + 1;
+    snapshot_ = NavigationSnapshot();
+    snapshot_.generation = generation;
+    emit acquisitionClockReset(generation);
+    emit snapshotReady(snapshot_);
+    emit displayReset();
+    emit mapCleared();
+    emit statusUpdated("Confirmed device clock restart; stopped control and rebuilding pose history and map");
+    return true;
 }
 
 void NavigationWorker::processLidar(const LaserMeasurement& data, qint64 received_ns)
