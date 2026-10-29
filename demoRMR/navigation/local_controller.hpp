@@ -4,8 +4,6 @@
 
 namespace navigation {
 
-constexpr double controller_recovery_speed = 0.15;
-
 struct ControllerResult {
     PlanResult plan; // Reference and selected prediction; never a tracking request.
     VelocityCommand command; // Hardware velocity setpoint, not a predicted measured velocity.

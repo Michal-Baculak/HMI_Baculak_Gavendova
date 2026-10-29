@@ -136,7 +136,8 @@ Controls are interpolated, clamped to current intent bounds and re-evaluated aga
 the newest state/map. Large intent changes, reversal, duplicate/old timestamps or
 gaps over 0.5 s discard the warm start. No old state trajectory is tracked.
 
-The live preset is defined in `NavigationSettings` (accepted 2026-10-24): horizon
+The live preset is defined in `NavigationSettings` in [parameters.h](../parameters.h)
+(accepted 2026-10-24): horizon
 2 s, pose lookahead 1 s, 1024 samples, 2 iterations, temperature 0.10,
 linear/angular noise 0.20/0.90, maximum yaw 1.5 rad/s, seed 7, position/heading/speed
 weights 1/1/1, cost weight 0 and smoothing weight 6. Its sampling budget is 15 ms.

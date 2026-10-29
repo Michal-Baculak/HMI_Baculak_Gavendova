@@ -9,7 +9,7 @@
 
 namespace navigation {
 namespace {
-const double step = 0.1;
+const double step = parameters::timing::rollout_step;
 double clamp(double value, double low, double high) { return std::max(low, std::min(high, value)); }
 double angle(double value) { return std::atan2(std::sin(value), std::cos(value)); }
 

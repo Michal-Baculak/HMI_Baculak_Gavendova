@@ -29,19 +29,7 @@
 /// AK SA DOSTANES NA SKUSKU
 
 namespace {
-const int    kForwardSpeed = 500;
-const int    kBackSpeed    = -250;
-const double kRotSpeed     = 3.14159/2;
-
-//casovace komunikacie
-const int kFirstDataTimeoutMs = 5000;      // po pripojeni cakame max 5s na prve data
-const int kDataTimeoutMs      = 2000;      // ak data nepridu 2s, chyba
-
-//lidar monitorovanie prekazok pred robotom
-const double kFrontHalfAngle  = 30.0;      // sledovany sektor +-30 stupnov od smeru jazdy
-const double kMinValidMm      = 130.0;     // blizke body ignorujeme
-const double kObstacleWarnMm  = 600.0;     // < 60 cmm, varovanie
-const double kObstacleStopMm  = 300.0;     // < 30 cm, nebezpecenstvo
+using namespace parameters::ui;
 
 bool isFront(double angleDeg)
 {
@@ -182,7 +170,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
     if (m_hasDeskewed && !m_costmapImage.isNull()) {
         const auto& map = m_lidarFrame.costmap;
         painter.save();
-        if (m_sinceDeskewed.elapsed() > 500) painter.setOpacity(0.3);
+        if (m_sinceDeskewed.elapsed() > parameters::display::scan_stale_ms) painter.setOpacity(0.3);
         painter.setWorldTransform(odomToScreen);
         painter.drawImage(QRectF(map.origin_x, map.origin_y,
             map.width * map.resolution, map.height * map.resolution), m_costmapImage);
@@ -206,7 +194,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
 
     if (m_hasDeskewed) {
         painter.save();
-        if (m_sinceDeskewed.elapsed() > 500) painter.setOpacity(0.3);
+        if (m_sinceDeskewed.elapsed() > parameters::display::scan_stale_ms) painter.setOpacity(0.3);
         painter.setPen(Qt::NoPen);
         painter.setBrush(c.point);
         for (const auto& ray : m_lidarFrame.corrected.rays) {
@@ -249,7 +237,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
         painter.setPen(c.pointDanger);
         painter.drawText(area.adjusted(0,10,0,0), Qt::AlignHCenter|Qt::AlignTop, Icon::warn()+" DATA OUTDATED - communication lost");
     }
-    else if (m_sinceDeskewed.elapsed() > 500) {
+    else if (m_sinceDeskewed.elapsed() > parameters::display::scan_stale_ms) {
         painter.setPen(c.pointDanger);
         painter.drawText(area.adjusted(0,10,0,0), Qt::AlignHCenter|Qt::AlignTop,
             Icon::warn() + " Deskewed lidar data outdated");

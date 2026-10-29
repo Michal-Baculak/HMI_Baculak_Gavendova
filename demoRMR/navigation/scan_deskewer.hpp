@@ -1,15 +1,10 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "pose_history.hpp"
 
 namespace navigation {
-
-struct DeskewConfig {
-    // Pose of laser in base: mounting translation and counterclockwise yaw.
-    Pose2D laser_in_base;
-    double min_range = 0.05;
-    double max_range = 12.0;
-};
 
 enum class DeskewStatus { Success, EmptyScan, InvalidScan, MissingPose };
 

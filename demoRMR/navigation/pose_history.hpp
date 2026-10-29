@@ -1,13 +1,15 @@
 #pragma once
 
 #include "types.hpp"
+#include "../parameters.h"
 #include <deque>
 
 namespace navigation {
 
 class PoseHistory {
 public:
-    explicit PoseHistory(double duration = 3.0, double max_interpolation_gap = 0.1);
+    explicit PoseHistory(double duration = parameters::timing::pose_history_seconds,
+                         double max_interpolation_gap = parameters::timing::pose_interpolation_gap);
     bool add(const RobotState& state);
     // Linear position and shortest-angle interpolation. No extrapolation, and no
     // interpolation across missing-data gaps larger than max_interpolation_gap.

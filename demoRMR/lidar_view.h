@@ -41,7 +41,7 @@ private:
     bool show_raw_ = true;
     bool show_deskewed_ = true;
     bool show_camera_ = false;
-    double view_range_ = 6.0;
+    double view_range_ = parameters::display::lidar_half_range;
     QImage camera_;
     QImage map_image_;
     QImage costmap_image_;

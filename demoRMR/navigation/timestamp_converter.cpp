@@ -1,4 +1,5 @@
 #include "timestamp_converter.hpp"
+#include "../parameters.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -54,7 +55,7 @@ bool TimestampConverter::toSecondsChecked(std::uint32_t timestamp, double host_t
         const double host_delta = host_time - checked_host_time_;
         // Allow delayed scans and transport jitter, but not a minutes-long jump
         // in a packet received milliseconds later. Real host pauses remain valid.
-        if (std::abs(acquisition_delta - host_delta) > 1.0) return false;
+        if (std::abs(acquisition_delta - host_delta) > parameters::timing::clock_max_skew) return false;
     }
     if (!checked_initialized_ || converted > checked_seconds_) {
         candidate.checked_initialized_ = true;

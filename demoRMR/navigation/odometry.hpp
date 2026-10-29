@@ -1,15 +1,10 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "types.hpp"
 
 namespace navigation {
-
-struct OdometryConfig {
-    double left_meters_per_tick = 0.00008529209049773756;
-    double right_meters_per_tick = 0.00008529209049773756;
-    double wheel_separation = 0.23;
-    bool use_gyro_heading = false;
-};
 
 class Odometry {
 public:

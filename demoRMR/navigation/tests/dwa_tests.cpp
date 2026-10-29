@@ -42,7 +42,9 @@ Costmap makeMap(bool wall = false, bool unknown = false)
             for (int x = 250; x < 254; ++x) map.cells[y * map.width + x] = CellState::Occupied;
         }
     }
-    return CostmapBuilder().build(map);
+    CostmapConfig inflation;
+    inflation.robot_radius = 0.22; // Fixed demo/recovery fixture, independent of tuning defaults.
+    return CostmapBuilder(inflation).build(map);
 }
 
 void testDemoParity()

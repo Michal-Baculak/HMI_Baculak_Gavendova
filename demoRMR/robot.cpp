@@ -7,6 +7,7 @@
 #include <QJsonArray>
 
 namespace {
+using namespace parameters::control;
 qint64 nowNanoseconds()
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -83,7 +84,7 @@ robot::robot(QObject *parent) : QObject(parent)
     QTimer* watchdog = new QTimer(this);
     connect(watchdog, &QTimer::timeout, this, [this]() {
         std::lock_guard<std::mutex> lock(control_mutex_);
-        if (received_robot_data_ && std::chrono::steady_clock::now() - last_robot_received_ > std::chrono::milliseconds(250)) {
+        if (received_robot_data_ && std::chrono::steady_clock::now() - last_robot_received_ > std::chrono::milliseconds(parameters::timing::telemetry_timeout_ms)) {
             // This host watchdog covers missing callbacks; a robot-side watchdog is
             // still required for a stalled process or failed connection.
             setSpeed(0, 0);
@@ -271,7 +272,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
     }
     const double odom_age = std::chrono::duration<double>(now - snapshot.robot_received).count();
     const double lidar_age = std::chrono::duration<double>(now - snapshot.lidar_received).count();
-    if (odom_age > std::min(0.15, config.max_sensor_age) || lidar_age > config.max_sensor_age ||
+    if (odom_age > std::min(parameters::timing::odometry_max_age, config.max_sensor_age) || lidar_age > config.max_sensor_age ||
         snapshot.state.timestamp - snapshot.costmap->timestamp > config.max_sensor_age) {
         local_controller_->reset();
         status = "Assisted: stop requested, stale odometry or lidar";
@@ -312,7 +313,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         {"execution_lidar_age_ms", execution_lidar_age * 1000}, {"compute_total_ms", computation_time * 1000},
         {"odometry_queue_ms", latest.odometry_queue_ms}, {"map_build_ms", latest.map_build_ms}});
     if (!latest.has_odometry || !latest.costmap || latest.generation != expected_navigation_generation_ ||
-        execution_odom_age > std::min(0.15, config.max_sensor_age) ||
+        execution_odom_age > std::min(parameters::timing::odometry_max_age, config.max_sensor_age) ||
         execution_lidar_age > config.max_sensor_age ||
         latest.state.timestamp - latest.costmap->timestamp > config.max_sensor_age) {
         local_controller_->reset();
@@ -320,7 +321,7 @@ navigation::VelocityCommand robot::assistedCommand(const navigation::VelocityCom
         return command;
     }
     status = released ? "Assisted: stopping on command release" : QString::fromStdString(selected.plan.reason);
-    if (now - last_control_status_ > std::chrono::milliseconds(100)) {
+    if (now - last_control_status_ > std::chrono::milliseconds(parameters::timing::status_interval_ms)) {
         PlanningResult display;
         display.assisted = true;
         display.plan = selected.plan;
@@ -421,9 +422,9 @@ int robot::processThisRobot(TKobukiData robotdata)
     {
         std::lock_guard<std::mutex> lock(control_mutex_);
         if (shutting_down_) { setSpeed(0, 0); return 0; }
-        double dt = 0.025;
+        double dt = parameters::timing::control_dt_initial;
         if (received_robot_data_) dt = std::chrono::duration<double>(received - last_robot_received_).count();
-        dt = std::max(0.005, std::min(0.1, dt));
+        dt = std::max(parameters::timing::control_dt_min, std::min(parameters::timing::control_dt_max, dt));
         last_robot_received_ = received;
         received_robot_data_ = true;
         const auto now = std::chrono::steady_clock::now();
@@ -431,12 +432,12 @@ int robot::processThisRobot(TKobukiData robotdata)
         const double angular_scale = angular_speed_scale_.load();
         const navigation::MotionLimits limits = motionLimits();
         navigation::VelocityCommand intent;
-        const bool joystick_expired = joystick_control_ && now - last_joystick_received_ > std::chrono::milliseconds(250);
+        const bool joystick_expired = joystick_control_ && now - last_joystick_received_ > std::chrono::milliseconds(parameters::timing::input_timeout_ms);
         if (!gesture_control_enabled_ && !joystick_expired) {
             intent.linear = forwardspeed / M_TO_MM;
             intent.angular = rotationspeed;
         } else if (gesture_control_enabled_ && gesture_parser.isValid() &&
-                   now - last_gesture_received_ < std::chrono::milliseconds(250)) {
+                   now - last_gesture_received_ < std::chrono::milliseconds(parameters::timing::input_timeout_ms)) {
             intent.linear = gesture_parser.getRightHandDelta() * MAX_VEL * speed_scale;
             intent.angular = -gesture_parser.getLeftHandDelta() * MAX_ANG_VEL * angular_scale;
         }
@@ -456,9 +457,9 @@ int robot::processThisRobot(TKobukiData robotdata)
         const double odom_age = std::chrono::duration<double>(now - snapshot.robot_received).count();
         const double lidar_age = std::chrono::duration<double>(now - snapshot.lidar_received).count();
         if (!assisted_control_enabled_ && !planning_busy_ && snapshot.has_odometry && snapshot.costmap &&
-            snapshot.generation == expected_navigation_generation_ && odom_age < 0.15 &&
+            snapshot.generation == expected_navigation_generation_ && odom_age < parameters::timing::odometry_max_age &&
             lidar_age < navigation_settings_.planner.max_sensor_age &&
-            now - last_planning_request_ >= std::chrono::milliseconds(200)) {
+            now - last_planning_request_ >= std::chrono::milliseconds(parameters::timing::preview_interval_ms)) {
             request.snapshot = snapshot;
             request.intent = intent;
             request.limits = limits;
@@ -491,7 +492,7 @@ int robot::processThisRobot(TKobukiData robotdata)
         navigation_log_.write({{"type", "decision"}, {"plan_id", double(sent_plan_id)},
             {"assisted", assisted_control_enabled_}, {"intent", QJsonArray{intent.linear, intent.angular}},
             {"command", QJsonArray{command.linear, command.angular}}, {"reason", status}});
-        if (now - last_control_status_ > std::chrono::milliseconds(100)) {
+        if (now - last_control_status_ > std::chrono::milliseconds(parameters::timing::status_interval_ms)) {
             status += QString(" | intent v/w %1/%2 | output %3/%4 | measured %5/%6")
                 .arg(intent.linear, 0, 'f', 3).arg(intent.angular, 0, 'f', 3)
                 .arg(command.linear, 0, 'f', 3).arg(command.angular, 0, 'f', 3)

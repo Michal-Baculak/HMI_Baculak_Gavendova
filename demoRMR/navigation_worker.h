@@ -1,5 +1,7 @@
 #pragma once
 
+#include "parameters.h"
+
 #include "librobot.h"
 #include "navigation/odometry.hpp"
 #include "navigation/scan_deskewer.hpp"
@@ -14,46 +16,6 @@
 #include <chrono>
 #include <deque>
 #include <memory>
-
-struct NavigationSettings {
-    NavigationSettings()
-    {
-        // Live tuning accepted on 2026-10-24. The settings dialog reads this preset.
-        odometry.left_meters_per_tick = 0.00008529209;
-        odometry.right_meters_per_tick = 0.00008529209;
-        mapping.observation_lifetime = 4.9;
-        inflation.robot_radius = 0.12;
-        inflation.hard_margin = 0.0;
-        inflation.soft_inflation = 0.0;
-        planner.slow_cost = 0.99;
-        planner.fast_cost = 0.35;
-        mppi.horizon = 2.0;
-        mppi.pose_lookahead = 1.0;
-        mppi.samples = 1024;
-        mppi.temperature = 0.10;
-        mppi.linear_noise = 0.20;
-        mppi.position_weight = 1.0;
-        mppi.heading_weight = 1.0;
-        mppi.speed_weight = 1.0;
-        mppi.smooth_weight = 6.0;
-        motion.max_forward = 1.0;
-        motion.max_wheel_speed = 0.7;
-        motion.max_angular = 1.5;
-        motion.acceleration = 1.0;
-    }
-    // Shared acquisition clock uses microseconds, verified on the live setup.
-    double seconds_per_tick = 0.000001;
-    double lidar_angle_sign = -1.0;
-    navigation::OdometryConfig odometry;
-    navigation::DeskewConfig deskew;
-    navigation::MapperConfig mapping;
-    navigation::CostmapConfig inflation;
-    navigation::PlannerConfig planner;
-    navigation::DwaConfig dwa;
-    navigation::MppiConfig mppi;
-    navigation::ControllerKind controller = navigation::ControllerKind::Mppi;
-    navigation::MotionLimits motion;
-};
 
 struct NavigationSnapshot {
     navigation::RobotState state;

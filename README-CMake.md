@@ -1,5 +1,12 @@
 # Building demoRMR with CMake
 
+Application tuning lives in [demoRMR/parameters.h](demoRMR/parameters.h).
+Edit `NavigationSettings` for the live robot preset (MPPI/DWA, odometry, deskew,
+map, inflation and motion limits). The same header contains gesture settings,
+manual-control bounds, camera calibration, watchdogs and clock-recovery limits.
+Standalone algorithm defaults are grouped above the live preset. Rebuild after
+changing parameters; runtime controls can override their initial defaults.
+
 The project is built from these CMake targets:
 
 - `librobot` - shared robot communication library

@@ -9,8 +9,8 @@
 
 namespace {
 const double pi = 3.14159265358979323846;
-const std::size_t max_pending_scans = 5;
-const std::chrono::milliseconds max_scan_wait(250);
+const std::size_t max_pending_scans = parameters::timing::pending_scan_limit;
+const std::chrono::milliseconds max_scan_wait(parameters::timing::pending_scan_wait_ms);
 std::chrono::steady_clock::time_point receiveTime(qint64 nanoseconds)
 {
     if (nanoseconds == 0) return std::chrono::steady_clock::now();
@@ -30,7 +30,7 @@ void NavigationWorker::start()
 {
     QTimer* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &NavigationWorker::processPendingScans);
-    timer->start(50);
+    timer->start(parameters::timing::scan_retry_ms);
     emit statusUpdated("Waiting for odometry and lidar (timestamps: microseconds)");
 }
 
@@ -130,19 +130,19 @@ bool NavigationWorker::recoverClockReset(quint32 raw, double received)
     // LiDAR timestamps alone and isolated corrupt robot packets cannot reset us.
     auto preview = clock_;
     const double converted = preview.toSeconds(raw);
-    if (!odometry_.initialized() || raw * settings_.seconds_per_tick > 10.0 ||
-        converted >= odometry_.state().timestamp - 1.0) {
+    if (!odometry_.initialized() || raw * settings_.seconds_per_tick > parameters::timing::clock_reset_start_window ||
+        converted >= odometry_.state().timestamp - parameters::timing::clock_max_skew) {
         clock_reset_samples_ = 0;
         return false;
     }
     const double host_delta = received - clock_reset_received_;
     const double clock_delta = (static_cast<double>(raw) - clock_reset_raw_) * settings_.seconds_per_tick;
-    const bool progressing = clock_reset_samples_ > 0 && host_delta > 0 && host_delta <= 0.25 &&
-        clock_delta > 0 && clock_delta <= 0.25 && std::abs(clock_delta - host_delta) <= 0.05;
+    const bool progressing = clock_reset_samples_ > 0 && host_delta > 0 && host_delta <= parameters::timing::clock_reset_max_interval &&
+        clock_delta > 0 && clock_delta <= parameters::timing::clock_reset_max_interval && std::abs(clock_delta - host_delta) <= parameters::timing::clock_reset_jitter;
     clock_reset_samples_ = progressing ? clock_reset_samples_ + 1 : 1;
     clock_reset_raw_ = raw;
     clock_reset_received_ = received;
-    if (clock_reset_samples_ < 5) return false;
+    if (clock_reset_samples_ < parameters::timing::clock_reset_samples) return false;
 
     const auto last_pose = odometry_.state().pose;
     clock_.reset();
@@ -215,7 +215,7 @@ void NavigationWorker::processPendingScans()
             if (!poses_.timeRange(oldest, newest)) missing_reason = "no odometry received";
             else {
                 const QString reason = scan_start < oldest ? "scan older than pose history" :
-                    scan_end > newest ? "waiting for newer odometry" : "odometry interpolation gap exceeds 0.1 s";
+                    scan_end > newest ? "waiting for newer odometry" : QString("odometry interpolation gap exceeds %1 s").arg(parameters::timing::pose_interpolation_gap);
                 missing_reason = QString("%1; scan [%2, %3], odom [%4, %5], robot dt %6 s")
                     .arg(reason).arg(scan_start, 0, 'f', 3).arg(scan_end, 0, 'f', 3)
                     .arg(oldest, 0, 'f', 3).arg(newest, 0, 'f', 3).arg(robot_interval_, 0, 'f', 4);

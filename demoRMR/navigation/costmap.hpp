@@ -1,15 +1,10 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "local_mapper.hpp"
 
 namespace navigation {
-
-struct CostmapConfig {
-    double robot_radius = 0.22;
-    double hard_margin = 0.08;
-    double soft_inflation = 1.0; // Extent beyond footprint + hard margin.
-    double cost_decay = 3.0; // Exponential decay per meter.
-};
 
 struct Costmap {
     int width = 0;

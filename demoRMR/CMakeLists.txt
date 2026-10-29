@@ -2,6 +2,7 @@ add_subdirectory(navigation)
 
 add_executable(demoRMR
     main.cpp
+    parameters.h
     mainwindow.cpp
     mainwindow.h
     mainwindow.ui

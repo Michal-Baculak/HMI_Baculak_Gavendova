@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "types.hpp"
 
 namespace navigation {
@@ -9,19 +11,13 @@ enum class CellState : std::uint8_t { Unknown, Free, Occupied };
 struct OccupancyGrid {
     int width = 0;
     int height = 0;
-    double resolution = 0.05;
+    double resolution = 0.025;
     double origin_x = 0.0; // Lower-left cell corner, in odom.
     double origin_y = 0.0;
     double timestamp = 0.0; // Most recent integrated scan, not snapshot creation time.
     std::vector<CellState> cells; // Row-major; y increases upward in odom.
 
     bool worldToCell(double x, double y, int& column, int& row) const;
-};
-
-struct MapperConfig {
-    double size_meters = 10.0;
-    double resolution = 0.05;
-    double observation_lifetime = 5.0;
 };
 
 class LocalMapper {

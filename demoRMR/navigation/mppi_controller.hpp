@@ -1,26 +1,10 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "local_controller.hpp"
 
 namespace navigation {
-
-struct MppiConfig {
-    double horizon = 3.0;
-    double pose_lookahead = 2.0;
-    int samples = 256;
-    int iterations = 2;
-    double temperature = 0.15;
-    double linear_noise = 0.25;
-    double angular_noise = 0.9;
-    double max_angular = 1.5;
-    double time_budget_ms = 15.0; // Soft sampling budget. Zero disables it for reproducible tests.
-    std::uint32_t seed = 7;
-    double position_weight = 4;
-    double heading_weight = 0.35;
-    double speed_weight = 8;
-    double cost_weight = 0;
-    double smooth_weight = 0.2;
-};
 
 // Simplified CPU MPPI from the demo, including feasibility checks on the mean.
 class MppiController : public LocalController {

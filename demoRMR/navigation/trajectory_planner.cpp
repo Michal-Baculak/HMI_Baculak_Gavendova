@@ -10,7 +10,7 @@
 
 namespace navigation {
 namespace {
-const double simulation_step = 0.1;
+const double simulation_step = parameters::timing::rollout_step;
 const int primitive_steps = 5;
 
 double clamp(double value, double low, double high)

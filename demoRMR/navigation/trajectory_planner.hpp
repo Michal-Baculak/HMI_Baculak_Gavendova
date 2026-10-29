@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../parameters.h"
+
 #include "costmap.hpp"
 #include <string>
 
@@ -8,29 +10,6 @@ namespace navigation {
 struct VelocityCommand {
     double linear = 0.0;
     double angular = 0.0;
-};
-
-struct MotionLimits {
-    double max_forward = 0.7;
-    double max_reverse = 1.0;
-    double max_angular = 1.0;
-    double acceleration = 0.6;
-    double braking = 0.8;
-    double angular_acceleration = 2.0;
-    double max_wheel_speed = 0.0; // m/s; zero disables the differential-drive constraint.
-    double wheel_separation = 0.23;
-};
-
-struct PlannerConfig {
-    double horizon = 5.0;
-    int beam_width = 50;
-    double time_budget_ms = 500.0;
-    double slow_cost = 0.8;
-    double fast_cost = 0.15;
-    double reference_speed = 1.0;
-    double command_latency = 0.1;
-    double max_plan_age = 0.75;
-    double max_sensor_age = 0.5;
 };
 
 struct Trajectory {

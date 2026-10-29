@@ -19,17 +19,7 @@
 #include <math.h>
 
 namespace {
-const double kMinValidMm   = 130.0;   // blizke body ignorujeme
-const double kWarnMm       = 600.0;   // < 60 cm varovanie
-const double kStopMm       = 300.0;   // < 30 cm nebezpecenstvo
-
-const double kLidarHeightCm  = 21.0;    // Z   - vyska lidaru nad zemou
-const double kCameraHeightCm = 11.5;    // Y_D - vyska kamery nad zemou
-const double kCameraOffsetCm = -14.5;   // Z_D - posun kamery voci lidaru v smere jazdy
-const double kCameraHFovDeg  = 64.0;    // horizontalne zorne pole kamery
-const double kMinDepthCm     = 5.0;     // body blizsie ako toto pred kamerou nepremietame
-const int    kSectorDeg    = 10;      // sirka sektora pre indikaciu
-const int    kSectors      = 360 / kSectorDeg;
+using namespace parameters::camera;
 
 class LevelHold
 {
@@ -93,7 +83,7 @@ public:
         m_rep = QVector<ScanPoint>(kSectors, ScanPoint{0.0, -1.0});
         auto *t = new QTimer(this);
         QObject::connect(t, &QTimer::timeout, this, [this]() {
-            if (m_scanAge.isValid() && m_scanAge.elapsed() > 1500)
+            if (m_scanAge.isValid() && m_scanAge.elapsed() > parameters::display::proximity_stale_ms)
                 m_hold.clear();
             update();
         });
@@ -157,7 +147,7 @@ protected:
         p.fillRect(rect(), c.canvasBg);
 
         const bool has = !m_img.isNull();
-        const bool stale = has && (!m_age.isValid() || m_age.elapsed() > 2000);
+        const bool stale = has && (!m_age.isValid() || m_age.elapsed() > parameters::display::camera_stale_ms);
         const QRect target = rect();
         const QSize imgSize = has ? m_img.size() : QSize(640, 480);
         const int cut = has ? qMax(2, imgSize.height() / 100) : 0;
@@ -269,9 +259,9 @@ private:
     void drawTrack(QPainter &p, const QRect &r, const ThemeColors &c)
     {
         // Do not show a trajectory after its plan or odometry has gone stale.
-        if (m_stopped || m_outputStopped || !m_predictionAge.isValid() || m_predictionAge.elapsed() + m_computeMs > 750 ||
-            !m_poseAge.isValid() || m_poseAge.elapsed() > 250 || m_path.states.size() < 2) return;
-        const CameraTrack track = projectCameraTrack(m_path, m_robotPose, r, 0.12);
+        if (m_stopped || m_outputStopped || !m_predictionAge.isValid() || m_predictionAge.elapsed() + m_computeMs > parameters::display::plan_stale_ms ||
+            !m_poseAge.isValid() || m_poseAge.elapsed() > parameters::display::pose_stale_ms || m_path.states.size() < 2) return;
+        const CameraTrack track = projectCameraTrack(m_path, m_robotPose, r, NavigationSettings().inflation.robot_radius);
         p.save();
         QColor color = c.robot;
         color.setAlpha(230);
@@ -472,7 +462,7 @@ protected:
         painter.drawRect(rect().adjusted(0, 0, -1, -1));
         const QRectF plot = QRectF(rect()).adjusted(2, 2, -2, -2);
         const QPointF center = plot.center();
-        const double scale = std::min(plot.width(), plot.height()) / 6.0;
+        const double scale = std::min(plot.width(), plot.height()) / (2 * parameters::display::inset_half_range);
         const auto screen = [&](const navigation::Point2D& point) {
             const double dx = point.x - m_pose.x;
             const double dy = point.y - m_pose.y;
@@ -487,15 +477,15 @@ protected:
             painter.drawLine(QPointF(plot.left(), center.y() + meter * scale), QPointF(plot.right(), center.y() + meter * scale));
             painter.drawLine(QPointF(center.x() + meter * scale, plot.top()), QPointF(center.x() + meter * scale, plot.bottom()));
         }
-        const bool stale = m_scanAge.isValid() && m_scanAge.elapsed() > 500;
+        const bool stale = m_scanAge.isValid() && m_scanAge.elapsed() > parameters::display::scan_stale_ms;
         painter.setOpacity(stale ? 0.3 : 1.0);
         painter.setPen(QPen(colors.point, 3, Qt::SolidLine, Qt::RoundCap));
         for (const auto& point : m_points) {
             if (std::isfinite(point.x) && std::isfinite(point.y)) painter.drawPoint(screen(point));
         }
         painter.setOpacity(1);
-        if (!m_stopped && !m_outputStopped && m_planAge.isValid() && m_planAge.elapsed() + m_computeMs <= 750 &&
-            m_poseAge.isValid() && m_poseAge.elapsed() <= 250) {
+        if (!m_stopped && !m_outputStopped && m_planAge.isValid() && m_planAge.elapsed() + m_computeMs <= parameters::display::plan_stale_ms &&
+            m_poseAge.isValid() && m_poseAge.elapsed() <= parameters::display::pose_stale_ms) {
             const auto drawPath = [&](const navigation::Trajectory& trajectory, QColor color, Qt::PenStyle style) {
                 QPainterPath path;
                 bool first = true;

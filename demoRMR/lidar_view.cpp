@@ -149,7 +149,7 @@ void LidarView::paintEvent(QPaintEvent*)
         };
         if ((show_map_ && !map_image_.isNull()) || (show_costmap_ && !costmap_image_.isNull())) {
             painter.save();
-            if (frame_age_.elapsed() > 500) painter.setOpacity(0.3);
+            if (frame_age_.elapsed() > parameters::display::scan_stale_ms) painter.setOpacity(0.3);
             const QTransform world_to_screen(sine * scale, -cosine * scale,
                 -cosine * scale, -sine * scale,
                 center.x() - sine * scale * robot_pose_.x + cosine * scale * robot_pose_.y,
@@ -168,7 +168,7 @@ void LidarView::paintEvent(QPaintEvent*)
             painter.drawLine(QPointF(0, center.y() + meter * scale), QPointF(width(), center.y() + meter * scale));
         }
         if (show_raw_) {
-            if (has_raw_ && raw_age_.elapsed() > 500) painter.setOpacity(0.3);
+            if (has_raw_ && raw_age_.elapsed() > parameters::display::scan_stale_ms) painter.setOpacity(0.3);
             painter.setPen(Qt::NoPen);
             painter.setBrush(QColor(95, 175, 255));
             // Raw points are in base and require no timestamp or odometry history.
@@ -178,7 +178,7 @@ void LidarView::paintEvent(QPaintEvent*)
             }
             painter.setOpacity(1.0);
         }
-        const bool stale = has_frame_ && frame_age_.elapsed() > 500;
+        const bool stale = has_frame_ && frame_age_.elapsed() > parameters::display::scan_stale_ms;
         if (show_deskewed_) {
             if (stale) painter.setOpacity(0.3);
             painter.setPen(Qt::NoPen);

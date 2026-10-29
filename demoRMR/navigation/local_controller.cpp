@@ -5,7 +5,7 @@
 
 namespace navigation {
 namespace {
-const double step = 0.1;
+const double step = parameters::timing::rollout_step;
 
 double clamp(double value, double low, double high)
 {

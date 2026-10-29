@@ -86,7 +86,7 @@ private:
     std::mutex control_mutex_;
     // Snapshot publication must never wait for the controller computation.
     std::mutex snapshot_mutex_;
-    bool gesture_control_enabled_ = true;
+    bool gesture_control_enabled_ = parameters::control::gesture_enabled;
     bool joystick_control_ = false;
     bool assisted_control_enabled_ = true;
     bool planning_busy_ = false;
@@ -120,8 +120,6 @@ private:
     QThread navigation_thread_;
     QThread planning_thread_;
 
-    const double MAX_VEL = 1.0, MIN_VEL = -1.0, MAX_ANG_VEL = 1, MIN_ANG_VEL = -1;
-    const double MAX_A = 2.0, MAX_E = 10 * PI;
 
     ///-----------------------------
     /// toto su rychlosti ktore sa nastavuju setSpeedVal a posielaju v processThisRobot
