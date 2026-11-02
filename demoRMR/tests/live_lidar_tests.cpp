@@ -1,4 +1,5 @@
 #include "lidar_view.h"
+#include "theme.h"
 #include "navigation_worker.h"
 #include "velocity_joystick.h"
 #include "planning_worker.h"
@@ -126,7 +127,7 @@ void testLiveAdapter()
     view.resize(600, 450);
     view.setFrame(last);
     view.setRobotPose(last.reference_pose.x, last.reference_pose.y, last.reference_pose.heading);
-    check(hasColor(render(view), QColor(80, 235, 155), QPoint(300, 150)), "Corrected point must render");
+    check(hasColor(render(view), Theme::instance().colors().point, QPoint(300, 150)), "Corrected point must render");
 
     NavigationSettings settings;
     worker.configure(settings);
@@ -427,9 +428,9 @@ void testPlanningWorkerAndPaths()
     result.plan.trajectory.states = {first, second};
     result.plan.milliseconds = 0;
     view.setPlan(result);
-    check(hasColor(render(view), QColor(80, 255, 180), QPoint(244, 169)), "Replanned trajectory overlay");
+    check(hasColor(render(view), Theme::instance().colors().ok, QPoint(244, 169)), "Replanned trajectory overlay");
     view.setPathsVisible(false);
-    check(!hasColor(render(view), QColor(80, 255, 180), QPoint(244, 169)), "Path visibility toggle");
+    check(!hasColor(render(view), Theme::instance().colors().ok, QPoint(244, 169)), "Path visibility toggle");
 
     NavigationWorker navigation_worker;
     NavigationSnapshot snapshot;
@@ -450,6 +451,7 @@ void testPlanningWorkerAndPaths()
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+    Theme::instance().load();
     try {
         testRawWithoutOdometry(app.arguments().value(1));
         testMicrosecondDefault();

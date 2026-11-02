@@ -171,7 +171,9 @@ protected:
         p.setClipRect(target);
         drawObstacles(p, target, imgSize, imgToWidget, c);
         drawTrack(p, target, c);
-        drawSkeleton(p, target, c);
+        if (parameters::ui::show_skeleton) {
+            drawSkeleton(p, target, c);
+        }
         p.restore();
 
         QString msg;
@@ -474,7 +476,7 @@ protected:
         };
         painter.save();
         painter.setClipRect(plot);
-        painter.setPen(QPen(QColor(120, 140, 150, 60), 1));
+        painter.setPen(QPen(colors.grid, 1));
         for (int meter = -3; meter <= 3; ++meter) {
             painter.drawLine(QPointF(plot.left(), center.y() + meter * scale), QPointF(plot.right(), center.y() + meter * scale));
             painter.drawLine(QPointF(center.x() + meter * scale, plot.top()), QPointF(center.x() + meter * scale, plot.bottom()));
@@ -501,8 +503,8 @@ protected:
                 painter.setPen(QPen(color, 2, style));
                 painter.drawPath(path);
             };
-            drawPath(m_reference, QColor(100, 190, 255), Qt::DashLine);
-            drawPath(m_selected, QColor(80, 255, 180), Qt::SolidLine);
+            drawPath(m_reference, colors.robot, Qt::DashLine);
+            drawPath(m_selected, colors.ok, Qt::SolidLine);
         }
         painter.setPen(QPen(colors.robot, 2));
         painter.setBrush(colors.canvasBg);
@@ -534,15 +536,21 @@ CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
     m_gesture = new GestureControlView;
 
     m_stopStart = new QPushButton;
+    m_steeringAssist = new QPushButton;
+    m_steeringAssist->setObjectName("btnSteeringAssist");
+    m_steeringAssist->setCheckable(true);
+    m_steeringAssist->setAccessibleName("Steering assist");
+    m_steeringAssist->setToolTip("Enable collision-aware steering assistance");
     m_stopStart->setProperty("role", "estop");
     m_stopStart->setProperty("big", true);
     m_lidar = new QPushButton("LiDAR");
     m_mode = new QPushButton(Theme::toggleText());
     m_disconnect = new QPushButton("Disconnect");
-    const QList<QPushButton *> btns = {m_stopStart, m_lidar, m_mode, m_disconnect};
+    const QList<QPushButton *> btns = {m_steeringAssist, m_stopStart, m_lidar, m_mode, m_disconnect};
     for (QPushButton *b : btns)
         b->setProperty("side", true);
     setStopped(false);
+    setSteeringAssist(parameters::control::assisted_enabled, false);
 
     // lavy stlpec: tlacidla dole
     auto *left = new QVBoxLayout;
@@ -550,6 +558,7 @@ CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
     left->setContentsMargins(20, 20, 10, 20);
     left->addWidget(m_lidarView, 0, Qt::AlignTop | Qt::AlignLeft);
     left->addStretch(1);
+    left->addWidget(m_steeringAssist);
     left->addWidget(m_stopStart);
     left->addWidget(m_lidar);
     left->addWidget(m_mode);
@@ -574,6 +583,7 @@ CameraWindow::CameraWindow(QWidget *parent) : QWidget(parent)
     m_view->lower();
 
     connect(m_stopStart, &QPushButton::clicked, this, &CameraWindow::stopStartRequested);
+    connect(m_steeringAssist, &QPushButton::clicked, this, &CameraWindow::steeringAssistRequested);
     connect(m_lidar, &QPushButton::clicked, this, &CameraWindow::lidarRequested);
     connect(m_mode, &QPushButton::clicked, this, []() { Theme::instance().toggle(); });
     connect(m_disconnect, &QPushButton::clicked, this, &CameraWindow::disconnectRequested);
@@ -616,6 +626,14 @@ void CameraWindow::setStopped(bool stopped)
         m_stopStart->setText(Icon::stop() + " STOP");
         Theme::setProp(m_stopStart, "role", "estop");
     }
+}
+
+void CameraWindow::setSteeringAssist(bool enabled, bool available)
+{
+    m_steeringAssist->setChecked(enabled);
+    m_steeringAssist->setEnabled(available);
+    m_steeringAssist->setText(enabled ? "Steering assist\nON" : "Steering assist\nOFF");
+    Theme::setProp(m_steeringAssist, "role", enabled ? "ok" : "");
 }
 
 void CameraWindow::closeEvent(QCloseEvent *event)

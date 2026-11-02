@@ -115,6 +115,7 @@ private:
     void markData();
     int  evaluateObstacle();
     void updateControls();
+    void setSteeringAssist(bool enabled);
     void updateConnLabel();
 
     ConnectionWindow *m_connWin;
@@ -124,6 +125,7 @@ private:
     QElapsedTimer     m_sinceSkeleton;
 
     bool       m_transportStarted = false;
+    bool       m_steeringAssist = parameters::control::assisted_enabled;
     bool       m_connected;
     bool       m_estop;
     bool       m_signalsConnected;

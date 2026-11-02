@@ -88,7 +88,7 @@ private:
     std::mutex snapshot_mutex_;
     bool gesture_control_enabled_ = parameters::control::gesture_enabled;
     bool joystick_control_ = false;
-    bool assisted_control_enabled_ = true;
+    bool assisted_control_enabled_ = parameters::control::assisted_enabled;
     bool planning_busy_ = false;
     bool received_robot_data_ = false;
     bool shutting_down_ = false;

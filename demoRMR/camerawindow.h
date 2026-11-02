@@ -38,9 +38,11 @@ public:
     void setGestureState(const GestureState &state);
     void setSkeleton(const QVector<QPointF> &points);
     void setStopped(bool stopped);
+    void setSteeringAssist(bool enabled, bool available);
 
 signals:
     void stopStartRequested();
+    void steeringAssistRequested(bool enabled);
     void lidarRequested();
     void disconnectRequested();
 
@@ -54,6 +56,7 @@ private:
     CameraLidarView *m_lidarView;
     GestureControlView *m_gesture;
     QPushButton *m_stopStart;
+    QPushButton *m_steeringAssist;
     QPushButton *m_lidar;
     QPushButton *m_mode;
     QPushButton *m_disconnect;

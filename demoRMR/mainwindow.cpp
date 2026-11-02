@@ -93,6 +93,8 @@ _robot.startLoging=false;
 
     //safety stop
     connect(ui->btnStartStop, &QPushButton::clicked, this, &MainWindow::onEstopClicked);
+    connect(ui->btnSteeringAssist, &QPushButton::clicked, this, &MainWindow::setSteeringAssist);
+    connect(m_camWin, &CameraWindow::steeringAssistRequested, this, &MainWindow::setSteeringAssist);
     connect(m_camWin, &CameraWindow::stopStartRequested, this, &MainWindow::onEstopClicked);
     connect(m_camWin, &CameraWindow::lidarRequested,     this, &MainWindow::onLidarClicked);
     connect(m_camWin, &CameraWindow::disconnectRequested, this, &MainWindow::onDisconnectClicked);
@@ -245,7 +247,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
     }
 
 #ifndef DISABLE_SKELETON
-    if(updateSkeletonPicture==1 )
+    if(parameters::ui::show_skeleton && updateSkeletonPicture==1 )
     {
         painter.setPen(Qt::red);
         for(int i=0;i<75;i++)
@@ -494,8 +496,21 @@ int MainWindow::evaluateObstacle()
     return 0;
 }
 
+void MainWindow::setSteeringAssist(bool enabled)
+{
+    m_steeringAssist = enabled;
+    _robot.setAssistedControlEnabled(enabled);
+    m_camWin->clearPrediction();
+    updateControls();
+}
+
 void MainWindow::updateControls()
 {
+    ui->btnSteeringAssist->setChecked(m_steeringAssist);
+    ui->btnSteeringAssist->setEnabled(m_connected);
+    ui->btnSteeringAssist->setText(m_steeringAssist ? "Steering assist\nON" : "Steering assist\nOFF");
+    Theme::setProp(ui->btnSteeringAssist, "role", m_steeringAssist ? "ok" : "");
+    m_camWin->setSteeringAssist(m_steeringAssist, m_connected);
     ui->btnDisconnect->setEnabled(m_connected);
     ui->btnStartStop->setEnabled(m_connected && (!m_estop || m_commState == CommOk));
 

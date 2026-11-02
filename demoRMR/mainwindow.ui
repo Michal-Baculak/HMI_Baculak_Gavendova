@@ -100,6 +100,21 @@
        </spacer>
       </item>
       <item>
+       <widget class="QPushButton" name="btnSteeringAssist">
+        <property name="side" stdset="0"><bool>true</bool></property>
+        <property name="checkable"><bool>true</bool></property>
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="text"><string>Steering assist: OFF</string></property>
+        <property name="toolTip"><string>Enable collision-aware steering assistance</string></property>
+        <property name="accessibleName"><string>Steering assist</string></property>
+       </widget>
+      </item>
+      <item>
        <widget class="QPushButton" name="btnStartStop">
         <property name="side" stdset="0">
          <bool>true</bool>

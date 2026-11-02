@@ -111,6 +111,7 @@ if(DEMORMR_BUILD_TESTS)
     target_link_libraries(navigation_log_tests PRIVATE demoRMR_build_options Qt${QT_VERSION_MAJOR}::Core)
     add_test(NAME navigation_debug_log COMMAND navigation_log_tests)
     add_executable(live_lidar_tests
+        theme.h theme.cpp
         tests/live_lidar_tests.cpp
         navigation_worker.h navigation_worker.cpp
         lidar_view.h lidar_view.cpp

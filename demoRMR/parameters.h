@@ -43,7 +43,7 @@ struct CostmapConfig {
 struct MotionLimits {
     double max_forward = 0.7;
     double max_reverse = 0.7;
-    double max_angular = 1.0;
+    double max_angular = 1.5;
     double acceleration = 0.6;
     double braking = 0.8;
     double angular_acceleration = 10.0;
@@ -214,6 +214,7 @@ struct NavigationSettings {
 
 namespace parameters {
 namespace ui {
+const bool show_skeleton = false; // Visualization only; gesture control remains active.
 const int    kForwardSpeed = 500;
 const int    kBackSpeed    = -250;
 const double kRotSpeed     = 3.14159/2; // rad/s; forward/back speeds above are mm/s.
@@ -263,7 +264,7 @@ constexpr double MAX_VEL = 1.0, MIN_VEL = -1.0; // Human linear request bounds, 
 constexpr double MAX_ANG_VEL = 1.0, MIN_ANG_VEL = -1.0; // Human yaw bounds, rad/s.
 constexpr double MAX_A = 2.0, MAX_E = 10 * 3.14159; // Manual ramp, m/s^2 and rad/s^2.
 constexpr bool gesture_enabled = true;
-constexpr bool assisted_enabled = false;
+constexpr bool assisted_enabled = true;
 }
 namespace timing {
 constexpr double odometry_max_age = 0.15;

@@ -22,6 +22,11 @@ void check(bool condition, const char* message)
 
 // Exercise the real frontend renderer without opening robot sockets.
 struct RobotSnapshotTestAccess {
+    static bool assistanceEnabled(robot& instance)
+    {
+        std::lock_guard<std::mutex> lock(instance.control_mutex_);
+        return instance.assisted_control_enabled_;
+    }
     static bool gesturesEnabled(robot& instance)
     {
         std::lock_guard<std::mutex> lock(instance.control_mutex_);
@@ -41,6 +46,33 @@ public:
     static void showRaw(MainWindow& window, const LaserMeasurement& scan) { window.paintThisLidar(scan); }
     static void clearMap(MainWindow& window) { window._robot.resetMapDisplay(); }
     static void clearScan(MainWindow& window) { window._robot.resetLidarDisplay(); }
+    static void testSteeringAssist(MainWindow& window)
+    {
+        auto* main_toggle = window.findChild<QPushButton*>("btnSteeringAssist");
+        auto* camera_toggle = window.m_camWin->findChild<QPushButton*>("btnSteeringAssist");
+        auto* stop = window.findChild<QPushButton*>("btnStartStop");
+        check(main_toggle && camera_toggle && main_toggle->isCheckable() && camera_toggle->isCheckable(),
+            "Both views have a checkable steering assist control");
+        check(main_toggle->isChecked() == parameters::control::assisted_enabled &&
+            RobotSnapshotTestAccess::assistanceEnabled(window._robot) == main_toggle->isChecked(),
+            "Toggle starts at the configured backend default");
+        check(main_toggle->geometry().bottom() < stop->geometry().top(), "Steering assist is above STOP");
+        // STOP has a thicker border; both controls use the same themed content width.
+        check(std::abs(main_toggle->width() - stop->width()) <= 4, "Steering assist matches side button width");
+        main_toggle->click();
+        check(RobotSnapshotTestAccess::assistanceEnabled(window._robot) == main_toggle->isChecked() &&
+            camera_toggle->isChecked() == main_toggle->isChecked(), "Main toggle updates backend and camera");
+        camera_toggle->click();
+        check(RobotSnapshotTestAccess::assistanceEnabled(window._robot) == main_toggle->isChecked() &&
+            camera_toggle->isChecked() == main_toggle->isChecked(), "Camera toggle updates backend and main view");
+        check(RobotSnapshotTestAccess::gesturesEnabled(window._robot), "Disabling assistance preserves gesture control");
+        window.engageSafetyStop();
+        main_toggle->click();
+        check(window.m_estop && !RobotSnapshotTestAccess::gesturesEnabled(window._robot),
+            "Changing assist mode cannot release a safety stop");
+        window.releaseSafetyStop();
+        window.setSteeringAssist(parameters::control::assisted_enabled);
+    }
     static void testCommunicationRecovery(MainWindow& window)
     {
 #ifndef DISABLE_SKELETON
@@ -312,6 +344,7 @@ int main(int argc, char** argv)
         check(window.grab().save(output + "/navigation-blue.png"), "Save main preview");
         testProcessedLidar(window, output);
         FrontendIntegrationTestAccess::testCommunicationRecovery(window);
+        FrontendIntegrationTestAccess::testSteeringAssist(window);
         Theme::instance().setPink(true);
         app.processEvents();
         check(window.grab().save(output + "/navigation-pink.png"), "Save alternate theme preview");

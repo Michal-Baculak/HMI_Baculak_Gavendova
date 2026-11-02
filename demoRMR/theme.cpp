@@ -94,12 +94,12 @@ void Theme::apply()
     const QHash<QString, QString> p = palette(m_pink);
 
     m_colors.window      = QColor(p["bg"]);
-    m_colors.canvasBg    = QColor("#FFFFFF");
+    m_colors.canvasBg    = QColor(p["bg"]);
     m_colors.border      = QColor(p["border"]);
-    m_colors.grid        = QColor("#D5DBE3");
+    m_colors.grid        = QColor(p["primarySoft"]);
     m_colors.text        = QColor(p["text"]);
     m_colors.muted       = QColor(p["muted"]);
-    m_colors.point       = QColor("#0B7A55");
+    m_colors.point       = QColor(p["primary"]);
     m_colors.pointWarn   = QColor("#D98200");
     m_colors.pointDanger = QColor("#C62828");
     m_colors.ok          = QColor(p["ok"]);

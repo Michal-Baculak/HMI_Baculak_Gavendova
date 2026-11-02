@@ -230,7 +230,6 @@ void robot::setAssistedControlEnabled(bool enabled)
     if (!enabled) {
         forwardspeed = 0;
         rotationspeed = 0;
-        gesture_control_enabled_ = false;
     }
 }
 

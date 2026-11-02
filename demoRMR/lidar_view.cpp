@@ -1,4 +1,5 @@
 #include "lidar_view.h"
+#include "theme.h"
 
 #include <QPainter>
 #include <QTimer>
@@ -8,6 +9,7 @@
 LidarView::LidarView(QWidget* parent) : QWidget(parent)
 {
     setMinimumSize(600, 450);
+    connect(&Theme::instance(), &Theme::changed, this, QOverload<>::of(&LidarView::update));
     QTimer* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, QOverload<>::of(&LidarView::update));
     timer->start(100);
@@ -131,8 +133,9 @@ void LidarView::setSkeletonPoints(const std::vector<QPointF>& points) { skeleton
 void LidarView::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
+    const ThemeColors& colors = Theme::instance().colors();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), QColor(16, 24, 32));
+    painter.fillRect(rect(), colors.canvasBg);
     if (show_camera_ && !camera_.isNull()) {
         painter.drawImage(rect(), camera_);
     } else {
@@ -162,7 +165,7 @@ void LidarView::paintEvent(QPaintEvent*)
             if (show_costmap_ && !costmap_image_.isNull()) painter.drawImage(area, costmap_image_);
             painter.restore();
         }
-        painter.setPen(QColor(42, 58, 70));
+        painter.setPen(colors.grid);
         for (int meter = -static_cast<int>(view_range_); meter <= static_cast<int>(view_range_); ++meter) {
             painter.drawLine(QPointF(center.x() + meter * scale, 0), QPointF(center.x() + meter * scale, height()));
             painter.drawLine(QPointF(0, center.y() + meter * scale), QPointF(width(), center.y() + meter * scale));
@@ -182,7 +185,7 @@ void LidarView::paintEvent(QPaintEvent*)
         if (show_deskewed_) {
             if (stale) painter.setOpacity(0.3);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(80, 235, 155));
+            painter.setBrush(colors.point);
             for (const navigation::DeskewedRay& ray : frame_.corrected.rays) {
                 if (ray.hit) painter.drawEllipse(screen(ray.endpoint), 1.8, 1.8);
             }
@@ -204,19 +207,19 @@ void LidarView::paintEvent(QPaintEvent*)
                     painter.drawLine(screen(previous), screen(next));
                 }
             };
-            draw_path(plan_.plan.reference, QColor(100, 190, 255), Qt::DashLine);
-            draw_path(plan_.plan.trajectory, QColor(80, 255, 180), Qt::SolidLine);
+            draw_path(plan_.plan.reference, colors.robot, Qt::DashLine);
+            draw_path(plan_.plan.trajectory, colors.ok, Qt::SolidLine);
             painter.setOpacity(1.0);
         }
-        painter.setPen(QPen(QColor(235, 120, 100), 2));
+        painter.setPen(QPen(colors.robot, 2));
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(center, settings_.inflation.robot_radius * scale, settings_.inflation.robot_radius * scale);
         painter.drawLine(center, QPointF(center.x(), center.y() - 0.4 * scale));
-        painter.setPen(QColor(195, 210, 220));
-        painter.drawText(12, 22, "Blue: raw | Green: deskewed | Grid: 1 m | Forward: up");
+        painter.setPen(colors.text);
+        painter.drawText(12, 22, "Blue: raw | Theme accent: deskewed | Grid: 1 m | Forward: up");
         painter.drawText(12, 40, "Map: amber occupied | blue-gray free | dark unknown");
         if (show_costmap_) painter.drawText(12, 58, "Inflation: red forbidden | amber soft cost (speed-independent)");
-        if (show_paths_) painter.drawText(12, 76, "Intent: dashed cyan | Selected prediction: solid mint");
+        if (show_paths_) painter.drawText(12, 76, "Intent: dashed accent | Selected prediction: solid green");
         const QString raw_state = !has_raw_ ? "Raw: waiting for lidar packets" :
             QString("Raw: %1 points, age %2 ms").arg(static_cast<int>(raw_base_points_.size())).arg(raw_age_.elapsed());
         const QString deskew_state = !has_frame_ ? "Deskew: waiting for pose coverage" :

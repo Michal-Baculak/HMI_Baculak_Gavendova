@@ -10,11 +10,17 @@ live processed lidar and trajectory overlays supplied by the navigation backend.
 
 MPPI/DWA, accepted tuning defaults, odometry, deskewing, mapping, gesture
 recognition, robot communication, command guards and logging remain from main.
-Startup checkbox defaults are retained: gesture control enabled, assisted control
-disabled. The main canvas displays deskewed lidar and the costmap in the current
+Startup control defaults now come from `parameters.h`; gesture control and
+steering assistance currently start enabled. The main canvas displays deskewed lidar and the costmap in the current
 robot frame, with stale frames faded and missing pose coverage indicated. Raw
 packets remain available to the camera/proximity indicators. There is no settings
 dialog added to this UI.
+
+A checkable Steering assist button sits immediately above STOP in both main
+and camera views. ON uses the existing green button style; OFF uses the theme's
+normal button style. Both buttons synchronize with the same backend flag and
+start from `parameters::control::assisted_enabled`. Changing modes preserves the
+gesture input source and cannot release an existing safety stop.
 
 The camera track follows published trajectory samples in the current robot frame:
 the selected path during assistance, or the requested arc during manual control.
