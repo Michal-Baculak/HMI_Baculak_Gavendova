@@ -1,3 +1,5 @@
+# Bez WIN32 flagu: aplikacia ma konzolu, takze std::cout (napr. vystup z AMCL)
+# je vidno.
 add_executable(demoRMR
     main.cpp
     mainwindow.cpp
@@ -22,6 +24,14 @@ target_link_libraries(demoRMR PRIVATE
 
 if(NOT DISABLE_AMCL)
     target_link_libraries(demoRMR PRIVATE amcl)
+
+    # mapa.txt musi byt vedla exe (robot.cpp ju hlada v applicationDirPath())
+    add_custom_command(TARGET demoRMR POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/mapa.txt"
+            "$<TARGET_FILE_DIR:demoRMR>/mapa.txt"
+        VERBATIM
+    )
 endif()
 
 if(NOT DISABLE_OPENCV)

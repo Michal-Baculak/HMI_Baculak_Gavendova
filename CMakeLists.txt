@@ -8,7 +8,8 @@ if(POLICY CMP0146)
     cmake_policy(SET CMP0146 OLD)
 endif()
 
-set(CMAKE_CXX_STANDARD 11)
+# Qt6 requires at least C++17 (and the AMCL code is happy with it as well).
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
@@ -18,13 +19,24 @@ set(CMAKE_AUTORCC ON)
 option(DISABLE_OPENCV "Build without OpenCV support" OFF)
 option(DISABLE_SKELETON "Build without skeleton support" OFF)
 option(DISABLE_JOYSTICK "Build without joystick support" ON)
-option(DISABLE_AMCL "Build without AMCL support" ON)
+option(DISABLE_AMCL "Build without AMCL support" OFF)
+
+# Use the locally installed OpenCV by default on Windows. An explicit
+# -DOpenCV_DIR=... value still takes precedence.
+if(WIN32 AND NOT DEFINED OpenCV_DIR)
+    set(_default_opencv_dir "C:/OpenCV/opencv-4.14.0/opencv/build")
+    if(EXISTS "${_default_opencv_dir}/OpenCVConfig.cmake")
+        set(OpenCV_DIR "${_default_opencv_dir}" CACHE PATH
+            "Directory containing OpenCVConfig.cmake")
+    endif()
+    unset(_default_opencv_dir)
+endif()
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets)
 
 add_library(demoRMR_build_options INTERFACE)
-target_compile_features(demoRMR_build_options INTERFACE cxx_std_11)
+target_compile_features(demoRMR_build_options INTERFACE cxx_std_17)
 target_compile_definitions(demoRMR_build_options INTERFACE
     $<$<BOOL:${DISABLE_OPENCV}>:DISABLE_OPENCV>
     $<$<BOOL:${DISABLE_SKELETON}>:DISABLE_SKELETON>

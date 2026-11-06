@@ -2,6 +2,8 @@
 #include "ui_mainwindow.h"
 #include <QPainter>
 #include <math.h>
+#include <cmath>
+#include <cstring>
 ///TOTO JE DEMO PROGRAM...AK SI HO NASIEL NA PC V LABAKU NEPREPISUJ NIC,ALE SKOPIRUJ SI MA NIEKAM DO INEHO FOLDERA
 /// AK HO MAS Z GITU A ROBIS NA LABAKOVOM PC, TAK SI HO VLOZ DO FOLDERA KTORY JE JASNE ODLISITELNY OD TVOJICH KOLEGOV
 /// NASLEDNE V POLOZKE Projects SKONTROLUJ CI JE VYPNUTY shadow build...
@@ -30,6 +32,11 @@ MainWindow::MainWindow(QWidget *parent) :
 
     datacounter=0;
 _robot.startLoging=false;
+    updateLaserPicture=0;
+#ifndef DISABLE_SKELETON
+    updateSkeletonPicture=0;
+#endif
+    memset(&copyOfLaserData,0,sizeof(LaserMeasurement));
 
 }
 
@@ -75,54 +82,80 @@ void MainWindow::paintEvent(QPaintEvent *event)
             painter.setPen(pero);
             //teraz tu kreslime random udaje... vykreslite to co treba... t.j. data z lidaru
             //   std::cout<<copyOfLaserData.numberOfScans<<std::endl;
-            #ifdef DISABLE_AMCL
-            for(int k=0;k<copyOfLaserData.numberOfScans;k++)
+            bool amclDrawn=false;
+#ifndef DISABLE_AMCL
             {
-                int dist=copyOfLaserData.Data[k].scanDistance/20; ///vzdialenost nahodne predelena 20 aby to nejako vyzeralo v okne.. zmen podla uvazenia
-                int xp=rect.width()-(rect.width()/2+dist*2*sin((360.0-copyOfLaserData.Data[k].scanAngle)*3.14159/180.0))+rect.topLeft().x(); //prepocet do obrazovky
-                int yp=rect.height()-(rect.height()/2+dist*2*cos((360.0-copyOfLaserData.Data[k].scanAngle)*3.14159/180.0))+rect.topLeft().y();//prepocet do obrazovky
-                if(rect.contains(xp,yp))//ak je bod vo vnutri nasho obdlznika tak iba vtedy budem chciet kreslit
-                    painter.drawEllipse(QPoint(xp, yp),2,2);
-            }
-#else
-           int rows = static_cast<int>(_robot.getAmclMap().height);
-            int cols = static_cast<int>(_robot.getAmclMap().width);
+                const GridMap &map = _robot.getAmclMap();
+                if (map.width > 0 && map.height > 0) {
+                    const double cellWidth =
+                        static_cast<double>(rect.width()) / map.width;
+                    const double cellHeight =
+                        static_cast<double>(rect.height()) / map.height;
 
-            double cellWidth  = static_cast<double>(rect.width()) / cols;
-            double cellHeight = static_cast<double>(rect.height()) / rows;
+                    painter.setPen(QColor(100, 100, 100));
+                    for (int row = 0; row < map.height; ++row) {
+                        for (int column = 0; column < map.width; ++column) {
+                            painter.setBrush(
+                                map.distanceField[map.index(column, row)] == 1
+                                    ? QColor(0, 200, 0)
+                                    : Qt::black);
+                            painter.drawRect(QRectF(
+                                column * cellWidth + rect.left(),
+                                row * cellHeight + rect.top(),
+                                cellWidth, cellHeight));
+                        }
+                    }
 
-            for (int r = 0; r < rows; ++r) {
-                for (int c = 0; c < cols; ++c) {
-                    QRectF cellRect(c * cellWidth+rect.topLeft().x(), r * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
+                    const Particle robotPose = _robot.getBestParticle();
+                    painter.setPen(QColor(200, 0, 0));
+                    painter.setBrush(QColor(200, 0, 0));
+                    int robotGridX = -1;
+                    int robotGridY = -1;
+                    _robot.getGridCoordinates(robotPose.x, robotPose.y,
+                                              robotGridX, robotGridY);
+                    if (robotGridX >= 0 && robotGridX < map.width &&
+                        robotGridY >= 0 && robotGridY < map.height) {
+                        painter.drawEllipse(
+                            QPointF((robotGridX + 0.5) * cellWidth + rect.left(),
+                                    (robotGridY + 0.5) * cellHeight + rect.top()),
+                            4, 4);
+                    }
 
-                    if (_robot.getAmclMap().distanceField[_robot.getAmclMap().index(c,r)]==1)
-                        painter.setBrush( QColor(0, 200, 0));  // green
-                    else
-                        painter.setBrush( Qt::black);
-
-                    painter.setPen(QColor(100, 100, 100)); // light gray lines
-                    painter.drawRect(cellRect);
-
+                    for (int k = 0; k < copyOfLaserData.numberOfScans; k++) {
+                        const LaserData &sample = copyOfLaserData.Data[k];
+                        const double angle =
+                            robotPose.theta -
+                            sample.scanAngle * 3.14159265358979323846 / 180.0;
+                        const double laserX =
+                            robotPose.x + sample.scanDistance * std::cos(angle);
+                        const double laserY =
+                            robotPose.y + sample.scanDistance * std::sin(angle);
+                        int gridX = -1;
+                        int gridY = -1;
+                        _robot.getGridCoordinates(laserX, laserY, gridX, gridY);
+                        if (gridX >= 0 && gridX < map.width &&
+                            gridY >= 0 && gridY < map.height) {
+                            painter.drawPoint(QPointF(
+                                (gridX + 0.5) * cellWidth + rect.left(),
+                                (gridY + 0.5) * cellHeight + rect.top()));
+                        }
+                    }
+                    amclDrawn = true;
                 }
             }
-
-            float robotXp=_robot.getBestParticle().x;
-            float robotYp=_robot.getBestParticle().y;
-            float robotThetaP=_robot.getBestParticle().theta;
-            painter.setPen(QColor(200, 0, 0)); // light gray lines
-            for(int k=0;k<copyOfLaserData.numberOfScans;k++)
-            {
-                float angleRad = robotThetaP -( copyOfLaserData.Data[k].scanAngle) * 3.14159 / 180.0f;
-                float lx = robotXp + copyOfLaserData.Data[k].scanDistance * std::cos(angleRad);
-                float ly = robotYp + copyOfLaserData.Data[k].scanDistance * std::sin(angleRad);
-                int gx, gy;
-                _robot.getGridCoordinates(lx, ly, gx, gy);
-                //_robot.robotCom.amcld.worldToGrid(lx, ly, gx, gy, _robot.robotCom.amclmap);
-                QRectF cellRect(gx * cellWidth+rect.topLeft().x(), gy * cellHeight+rect.topLeft().y(), cellWidth, cellHeight);
-                 painter.drawRect(cellRect);
-
-            }
 #endif
+            if(!amclDrawn)
+            {
+                for(int i=0;i<copyOfLaserData.numberOfScans;i++)
+                {
+                    const LaserData &k=copyOfLaserData.Data[i];
+                    int dist=k.scanDistance/20; ///vzdialenost nahodne predelena 20 aby to nejako vyzeralo v okne.. zmen podla uvazenia
+                    int xp=rect.width()-(rect.width()/2+dist*2*sin((360.0-k.scanAngle)*3.14159/180.0))+rect.topLeft().x(); //prepocet do obrazovky
+                    int yp=rect.height()-(rect.height()/2+dist*2*cos((360.0-k.scanAngle)*3.14159/180.0))+rect.topLeft().y();//prepocet do obrazovky
+                    if(rect.contains(xp,yp))//ak je bod vo vnutri nasho obdlznika tak iba vtedy budem chciet kreslit
+                        painter.drawEllipse(QPoint(xp, yp),2,2);
+                }
+            }
         }
     }
 #ifndef DISABLE_SKELETON
@@ -149,10 +182,12 @@ void  MainWindow::setUiValues(double robotX,double robotY,double robotFi)
     ui->lineEdit_3->setText(QString::number(robotY));
     ui->lineEdit_4->setText(QString::number(robotFi));
 }
+
 #ifndef DISABLE_AMCL
-void MainWindow::setUiAMCLValues(double robotX, double robotY, double robotFi)
+void MainWindow::setUiAMCLValues(double robotX, double robotY,
+                                 double robotTheta)
 {
-    std::cout<<"poloha z amcl dosla.. asi si to uprav"<<std::endl;
+    setUiValues(robotX, robotY, robotTheta);
 }
 #endif
 
@@ -174,7 +209,8 @@ void MainWindow::on_pushButton_9_clicked() //start button
     connect(&_robot,SIGNAL(publishSkeleton(const skeleton &)),this,SLOT(paintThisSkeleton(const skeleton &)));
 #endif
 #ifndef DISABLE_AMCL
-    connect(&_robot,SIGNAL(publishAMCLPosition(double,double,double)),this,SLOT(setUiAMCLValues(double,double,double)));
+    connect(&_robot, &robot::publishAMCLPosition,
+            this, &MainWindow::setUiAMCLValues);
 #endif
     _robot.initAndStartRobot(ipaddress);
 
@@ -295,4 +331,3 @@ void MainWindow::on_pushButton_10_clicked()
         ui->pushButton_10->setText("Start Logging");
 
 }
-

@@ -159,17 +159,17 @@ void libRobot::laserprocess()
         std::async(std::launch::async, [this](LaserMeasurement sensdata) { laser_callback(sensdata); },measure);
         ///ako som vravel,toto vas nemusi zaujimat
 #ifndef DISABLE_AMCL
-        amcld.amclStep(particles,measure,amclmap,dist,theta);
-        dist=0;
-        theta=0;
-        bestparticle=amcld.getBestParticle(particles);
-    //    int gx,gy;
-       // amcld.worldToGrid(bestparticle.x,bestparticle.y,gx,gy,amclmap);
-        if(amcl_callback!=nullptr)
+        if(wasAMCLSet==1)   // AMCL bezi len ak sa uspesne nacitala mapa
         {
-            amcl_callback(bestparticle.x,bestparticle.y,bestparticle.theta);
+            amcld.amclStep(particles,measure,amclmap,dist,theta);
+            dist=0;
+            theta=0;
+            bestparticle=amcld.getBestParticle(particles);
+            if(amcl_callback!=nullptr)
+            {
+                amcl_callback(bestparticle.x,bestparticle.y,bestparticle.theta);
+            }
         }
-
 #endif
 
     }

@@ -1,10 +1,23 @@
 #include "robot.h"
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#ifndef DISABLE_AMCL
+#include <QCoreApplication>
+#endif
 
 robot::robot(QObject *parent) : QObject(parent)
 {
     startLoging=false;
+    x=0; y=0; fi=0;
+    forwardspeed=0; rotationspeed=0;
+    datacounter=0;
+    useDirectCommands=0;
+    memset(&copyOfLaserData,0,sizeof(LaserMeasurement));
     qRegisterMetaType<LaserMeasurement>("LaserMeasurement");
     #ifndef DISABLE_OPENCV
+    actIndex=-1;
+    useCamera1=false;
     qRegisterMetaType<cv::Mat>("cv::Mat");
 #endif
 #ifndef DISABLE_SKELETON
@@ -19,16 +32,24 @@ void robot::initAndStartRobot(std::string ipaddress)
     rotationspeed=0;
     ///setovanie veci na komunikaciu s robotom/lidarom/kamerou.. su tam adresa porty a callback.. laser ma ze sa da dat callback aj ako lambda.
     /// lambdy su super, setria miesto a ak su rozumnej dlzky,tak aj prehladnost... ak ste o nich nic nepoculi poradte sa s vasim doktorom alebo lekarnikom...
-    robotCom.setLaserParameters(ipaddress,52999,5299,/*[](LaserMeasurement dat)->int{std::cout<<"som z lambdy callback"<<std::endl;return 0;}*/std::bind(&robot::processThisLidar,this,std::placeholders::_1));
+    robotCom.setLaserParameters(ipaddress,52999,5299,std::bind(&robot::processThisLidar,this,std::placeholders::_1));
     robotCom.setRobotParameters(ipaddress,53000,5300,std::bind(&robot::processThisRobot,this,std::placeholders::_1));
-    #ifndef DISABLE_AMCL
-    robotCom.setAMCLParameters("mapa.txt",1500,0.01,2,std::bind(&robot::processThisAMCLPosition,this,std::placeholders::_1,std::placeholders::_2,std::placeholders::_3));
+#ifndef DISABLE_AMCL
+    {
+        // mapa.txt hladame vedla exe (CMake ju tam kopiruje), potom v aktualnom adresari
+        std::string mapPath=std::string(QCoreApplication::applicationDirPath().toLocal8Bit().constData())+"/mapa.txt";
+        if(!std::ifstream(mapPath).is_open())
+            mapPath="mapa.txt";
+        amclReady=robotCom.setAMCLParameters(mapPath,1500,0.01,2,std::bind(&robot::processThisAMCLPosition,this,std::placeholders::_1,std::placeholders::_2,std::placeholders::_3));
+        if(!amclReady)
+            std::cerr<<"AMCL sa nepodarilo nastavit (mapa: "<<mapPath<<")"<<std::endl;
+    }
 #endif
   #ifndef DISABLE_OPENCV
     robotCom.setCameraParameters("http://"+ipaddress+":8000/stream.mjpg",std::bind(&robot::processThisCamera,this,std::placeholders::_1));
 #endif
    #ifndef DISABLE_SKELETON
-      robotCom.setSkeletonParameters("127.0.0.1",23432,23432,std::bind(&robot::processThisSkeleton,this,std::placeholders::_1));
+      robotCom.setSkeletonParameters(ipaddress,23432,23432,std::bind(&robot::processThisSkeleton,this,std::placeholders::_1));
 #endif
     ///ked je vsetko nasetovane tak to tento prikaz spusti (ak nieco nieje setnute,tak to normalne nenastavi.cize ak napr nechcete kameru,vklude vsetky info o nej vymazte)
     robotCom.robotStart();
@@ -58,7 +79,7 @@ void robot::setSpeed(double forw, double rots)
 
 ///toto je calback na data z robota, ktory ste podhodili robotu vo funkcii initAndStartRobot
 /// vola sa vzdy ked dojdu nove data z robota. nemusite nic riesit, proste sa to stane
-int robot::processThisRobot(TKobukiData robotdata)
+int robot::processThisRobot(const TKobukiData &robotdata)
 {
 
 
@@ -88,7 +109,7 @@ int robot::processThisRobot(TKobukiData robotdata)
         /// okno pocuva vo svojom slote a vasu premennu nastavi tak ako chcete. prikaz emit to presne takto spravi
         /// viac o signal slotoch tu: https://doc.qt.io/qt-5/signalsandslots.html
         ///posielame sem nezmysli.. pohrajte sa nech sem idu zmysluplne veci
-        emit publishPosition(x,y,fi);
+        emit publishPosition(robotdata.EncoderLeft,y,fi);
         ///toto neodporucam na nejake komplikovane struktury.signal slot robi kopiu dat. radsej vtedy posielajte
         /// prazdny signal a slot bude vykreslovat strukturu (vtedy ju musite mat samozrejme ako member premmennu v mainwindow.ak u niekoho najdem globalnu premennu,tak bude cistit bludisko zubnou kefkou.. kefku dodam)
         /// vtedy ale odporucam pouzit mutex, aby sa vam nestalo ze budete pocas vypisovania prepisovat niekde inde
@@ -112,16 +133,18 @@ int robot::processThisRobot(TKobukiData robotdata)
 
 }
 
+#ifndef DISABLE_AMCL
 int robot::processThisAMCLPosition(float x, float y, float theta)
 {
     std::cout<<"moja amcl poloha je "<<x<<" "<<y<<" "<<theta<<std::endl;
-    emit publishAMCLPosition(x,y,fi);
+    emit publishAMCLPosition(x,y,theta);
     return 0;
 }
+#endif
 
 ///toto je calback na data z lidaru, ktory ste podhodili robotu vo funkcii initAndStartRobot
 /// vola sa ked dojdu nove data z lidaru
-int robot::processThisLidar(LaserMeasurement laserData)
+int robot::processThisLidar(const LaserMeasurement &laserData)
 {
 
     if(startLoging==true)

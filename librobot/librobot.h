@@ -1,6 +1,5 @@
 #ifndef LIBROBOT_H
 #define LIBROBOT_H
-#define DISABLE_AMCL
 #ifndef DISABLE_OPENCV
 #define useCamera
 #endif
@@ -61,14 +60,19 @@ public:
         wasRobotSet=1;
     }
 #ifndef DISABLE_AMCL
-    void setAMCLParameters(std::string mappath,int particleCount,double rotSTD,double transSTD,std::function<int(float x, float y,float fi)> callback )
+    bool setAMCLParameters(std::string mappath,int particleCount,double rotSTD,double transSTD,std::function<int(float x, float y,float fi)> callback )
     {
-       
-        wasAMCLSet=1;
+        if(!amcld.loadGridMap(mappath,amclmap) || amclmap.width<=0 || amclmap.height<=0)
+        {
+            std::cerr<<"AMCL: nepodarilo sa nacitat mapu "<<mappath<<std::endl;
+            wasAMCLSet=0;
+            return false;
+        }
         amcl_callback=callback;
-        amcld.loadGridMap(/*"mapa.txt"*/mappath,amclmap);
         amcld.setSTDs(transSTD,rotSTD);
         particles=amcld.initializeParticles(particleCount,amclmap);
+        wasAMCLSet=1;
+        return true;
     }
     GridMap &getAmclMap(){return amclmap;}
     Particle &getBestParticle(){return bestparticle;}
@@ -110,7 +114,7 @@ private:
     int wasRobotSet;
     int wasCameraSet;
     int wasSkeletonSet;
-    int wasAMCLSet;
+    int wasAMCLSet{0};
     //veci na laser
     LaserMeasurement copyOfLaserData;
     void laserprocess();
@@ -153,12 +157,12 @@ private:
 #endif
 #ifndef DISABLE_AMCL
 
-        GridMap amclmap;
+        GridMap amclmap{};
         int gx,gy;
           amcl amcld;
-        Particle bestparticle;
-        float dist;
-        float theta;
+        Particle bestparticle{};
+        float dist{0};
+        float theta{0};
         std::vector<Particle> particles;
         void calculateAMCL(TKobukiData sens,float &ddist, float &dtheta);
         std::function<int(float x, float y,float fi)> amcl_callback=nullptr;
