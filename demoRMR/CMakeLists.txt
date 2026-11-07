@@ -49,7 +49,7 @@ if(WIN32)
         add_custom_command(TARGET demoRMR POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "$<TARGET_FILE:amcl>"
-                "$<TARGET_FILE_DIR:demoRMR>"
+                "$<TARGET_FILE_DIR:demoRMR>/amcl.dll"
             VERBATIM
         )
     endif()
