@@ -23,6 +23,7 @@
 #include <utility>
 #include <atomic>
 #include <mutex>
+#include <condition_variable>
 #include <future>
 #include <random>
 #include <iostream>
@@ -77,12 +78,23 @@ public:
     GridMap &getAmclMap(){return amclmap;}
     Particle &getBestParticle(){return bestparticle;}
     void getGridCoordinates(double realX,double realY, int &gX,int &gY){amcld.worldToGrid(realX, realY, gX, gY, amclmap);}
+    /// re-seeds all particles around a known pose (x,y in mm, theta in rad);
+    /// applied by the lidar thread before its next AMCL step, so it never blocks the caller
+    void setAMCLPose(float x,float y,float theta,float spreadMm,float spreadRad)
+    {
+        std::lock_guard<std::mutex> lock(amclMutex);
+        pendingPose=Particle{x,y,theta,1.0f};
+        pendingSpreadMm=spreadMm;
+        pendingSpreadRad=spreadRad;
+        hasPendingPose=true;
+    }
 
 #endif
     void setTranslationSpeed(int mmpersec);
 
     void setRotationSpeed(double radpersec);
     void setArcSpeed(int mmpersec,int radius);
+    void setSound(int noteinHz,int durationMs);
 #ifndef DISABLE_OPENCV
     void setCameraParameters(std::string link,std::function<int(cv::Mat)> callback )
     {
@@ -164,6 +176,21 @@ private:
         float dist{0};
         float theta{0};
         std::vector<Particle> particles;
+        std::mutex amclMutex; // guards the accumulated motion and the pending pose (short sections only)
+        bool hasPendingPose{false};
+        // newest scan handed from the lidar thread to the AMCL thread
+        std::thread amclthreadHandle;
+        std::mutex scanMutex;
+        std::condition_variable scanReady;
+        LaserMeasurement latestScan;
+        bool hasLatestScan{false};
+        void amclprocess();
+        Particle pendingPose{};
+        float pendingSpreadMm{0};
+        float pendingSpreadRad{0};
+        bool hasPrevEncoders{false};
+        unsigned short prevEncLeft{0};
+        unsigned short prevEncRight{0};
         void calculateAMCL(TKobukiData sens,float &ddist, float &dtheta);
         std::function<int(float x, float y,float fi)> amcl_callback=nullptr;
 #endif

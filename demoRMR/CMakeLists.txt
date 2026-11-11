@@ -2,11 +2,29 @@
 # je vidno.
 add_executable(demoRMR
     main.cpp
+    geometry.h
     mainwindow.cpp
     mainwindow.h
-    mainwindow.ui
+    mapgrid.cpp
+    mapgrid.h
+    mapview.cpp
+    mapview.h
+    mission.cpp
+    mission.h
+    missioncontroller.cpp
+    missioncontroller.h
+    recording.cpp
+    recording.h
+    replaypage.cpp
+    replaypage.h
     robot.cpp
     robot.h
+    scan.cpp
+    scan.h
+    sensorview.cpp
+    sensorview.h
+    theme.cpp
+    theme.h
 )
 
 target_include_directories(demoRMR PRIVATE
@@ -24,15 +42,18 @@ target_link_libraries(demoRMR PRIVATE
 
 if(NOT DISABLE_AMCL)
     target_link_libraries(demoRMR PRIVATE amcl)
-
-    # mapa.txt musi byt vedla exe (robot.cpp ju hlada v applicationDirPath())
-    add_custom_command(TARGET demoRMR POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/mapa.txt"
-            "$<TARGET_FILE_DIR:demoRMR>/mapa.txt"
-        VERBATIM
-    )
 endif()
+
+# Bundled maps for the map selection screen (bin/maps): the lab map and the
+# simulator world (generated from priestor.txt by maps/priestor_to_map.py).
+add_custom_command(TARGET demoRMR POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:demoRMR>/maps"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/mapa.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/maps/simulator.txt"
+        "$<TARGET_FILE_DIR:demoRMR>/maps"
+    VERBATIM
+)
 
 if(NOT DISABLE_OPENCV)
     target_link_libraries(demoRMR PRIVATE demoRMR_opencv)

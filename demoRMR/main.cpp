@@ -1,14 +1,16 @@
 #include "mainwindow.h"
+#include "theme.h"
+
 #include <QApplication>
-#ifdef _WIN32
-#include "mmsystem.h"
-#endif
 
 int main(int argc, char *argv[])
 {
-    QApplication a(argc, argv);
-    MainWindow w;
-    w.show();
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("FEI STU");
+    QCoreApplication::setApplicationName("Kobuki HMI");
+    Theme::instance(); // applies the stylesheet
 
-    return a.exec();
+    MainWindow window;
+    window.show();
+    return app.exec();
 }

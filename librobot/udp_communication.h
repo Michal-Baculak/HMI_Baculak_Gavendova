@@ -20,8 +20,14 @@ class udp_communication
 public:
     udp_communication();
     ~udp_communication(){
+        // Release the port so a new connection can bind it again.
 #ifdef _WIN32
+        if(las_s!=-1)
+            closesocket(las_s);
         WSACleanup();
+#else
+        if(las_s!=-1)
+            close(las_s);
 #endif
     }
 
@@ -31,7 +37,7 @@ public:
 private:
     struct sockaddr_in las_si_me, las_si_other,las_si_posli;
 
-    int las_s,  las_recv_len;
+    int las_s=-1,  las_recv_len;
     int ip_portOut;
     int ip_portIn;
 #ifdef _WIN32

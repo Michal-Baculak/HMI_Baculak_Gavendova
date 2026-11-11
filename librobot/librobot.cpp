@@ -14,6 +14,10 @@ libRobot::~libRobot()
         robotthreadHandle.join();
     if(laserthreadHandle.joinable())
         laserthreadHandle.join();
+#ifndef DISABLE_AMCL
+    if(amclthreadHandle.joinable())
+        amclthreadHandle.join();
+#endif
 #ifndef DISABLE_OPENCV
     if(camerathreadhandle.joinable())
         camerathreadhandle.join();
@@ -57,6 +61,8 @@ void libRobot::robotprocess()
             break;
         memset(buff,0,50000*sizeof(char));
         int retlen=robotCom.getMessage((char*)&buff,sizeof(char)*50000);
+        if(retlen<=0)   // timeout or socket error: nothing to parse (an empty buffer would pass the checksum)
+            continue;
         //https://i.pinimg.com/236x/1b/91/34/1b9134e6a5d2ea2e5447651686f60520--lol-funny-funny-shit.jpg
         //tu mame data..zavolame si funkciu
 
@@ -109,23 +115,32 @@ void libRobot::setArcSpeed(int mmpersec,int radius)
     std::vector<unsigned char> mess=robot.setArcSpeed(mmpersec,radius);
     robotCom.sendMessage(mess);
 }
+void libRobot::setSound(int noteinHz,int durationMs)
+{
+    std::vector<unsigned char> mess=robot.setSound(noteinHz,durationMs);
+    robotCom.sendMessage(mess);
+}
+
 #ifndef DISABLE_AMCL
 void libRobot::calculateAMCL(TKobukiData sens,float &ddist, float &dtheta)
 {
-    static unsigned short prevencleft=sens.EncoderLeft;
-    static unsigned short prevencright=sens.EncoderRight;
-
-    short leftadd=sens.EncoderLeft-prevencleft;
-    short rightadd=sens.EncoderRight-prevencright;
+    std::lock_guard<std::mutex> lock(amclMutex);
+    if(!hasPrevEncoders)
+    {
+        prevEncLeft=sens.EncoderLeft;
+        prevEncRight=sens.EncoderRight;
+        hasPrevEncoders=true;
+    }
+    short leftadd=sens.EncoderLeft-prevEncLeft;
+    short rightadd=sens.EncoderRight-prevEncRight;
 
     double ddistAddition=((double)(leftadd+rightadd)/2.0)*tickToMeter; //--toto su metre
     ddist+=1000.0*ddistAddition;
 
     double thetaAddition= ((double)(rightadd-leftadd)/b)*tickToMeter;
     dtheta+=thetaAddition;
-    prevencleft=sens.EncoderLeft;
-    prevencright=sens.EncoderRight;
-    //std::cout<<"prirastky "<<ddist<<" "<<dtheta<<std::endl;
+    prevEncLeft=sens.EncoderLeft;
+    prevEncRight=sens.EncoderRight;
 }
 #endif
 ///tato funkcia vas nemusi zaujimat
@@ -161,20 +176,67 @@ void libRobot::laserprocess()
 #ifndef DISABLE_AMCL
         if(wasAMCLSet==1)   // AMCL bezi len ak sa uspesne nacitala mapa
         {
-            amcld.amclStep(particles,measure,amclmap,dist,theta);
-            dist=0;
-            theta=0;
-            bestparticle=amcld.getBestParticle(particles);
-            if(amcl_callback!=nullptr)
-            {
-                amcl_callback(bestparticle.x,bestparticle.y,bestparticle.theta);
-            }
+            // AMCL runs in its own thread on the newest scan, so a slow AMCL step
+            // never delays the lidar data (obstacle detection depends on it)
+            std::lock_guard<std::mutex> lock(scanMutex);
+            latestScan=measure;
+            hasLatestScan=true;
+            scanReady.notify_one();
         }
 #endif
 
     }
     std::cout<<"koniec thread"<<std::endl;
 }
+
+#ifndef DISABLE_AMCL
+void libRobot::amclprocess()
+{
+    LaserMeasurement scan;
+    while(readyFuture.wait_for(std::chrono::seconds(0))!=std::future_status::ready)
+    {
+        {
+            std::unique_lock<std::mutex> lock(scanMutex);
+            if(!scanReady.wait_for(lock,std::chrono::milliseconds(100),[this]{return hasLatestScan;}))
+                continue;
+            scan=latestScan;
+            hasLatestScan=false;
+        }
+        // particles are used only by this thread; the lock covers just the hand-over
+        float stepDist,stepTheta,seedMm,seedRad;
+        bool reseed;
+        Particle seed;
+        {
+            std::lock_guard<std::mutex> lock(amclMutex);
+            stepDist=dist;
+            stepTheta=theta;
+            dist=0;
+            theta=0;
+            reseed=hasPendingPose;
+            hasPendingPose=false;
+            seed=pendingPose;
+            seedMm=pendingSpreadMm;
+            seedRad=pendingSpreadRad;
+        }
+        if(reseed)
+        {
+            std::normal_distribution<float> n(0.0f,1.0f);
+            for(Particle &p:particles)
+            {
+                p.x=seed.x+seedMm*n(amcld.rng);
+                p.y=seed.y+seedMm*n(amcld.rng);
+                p.theta=seed.theta+seedRad*n(amcld.rng);
+                p.weight=1.0f;
+            }
+        }
+        amcld.amclStep(particles,scan,amclmap,stepDist,stepTheta);
+        Particle best=amcld.getBestParticle(particles);
+        bestparticle=best;
+        if(amcl_callback!=nullptr)
+            amcl_callback(best.x,best.y,best.theta);
+    }
+}
+#endif
 
 
 void libRobot::robotStart()
@@ -189,6 +251,10 @@ void libRobot::robotStart()
         std::function<void(void)> f2 =std::bind(&libRobot::laserprocess, this);
         laserthreadHandle=std::move(std::thread(f2));
     }
+#ifndef DISABLE_AMCL
+    if(wasLaserSet==1 && wasAMCLSet==1)
+        amclthreadHandle=std::thread(&libRobot::amclprocess,this);
+#endif
 #ifndef DISABLE_OPENCV
     if(wasCameraSet==1)
     {
@@ -209,8 +275,10 @@ void libRobot::robotStart()
 #ifndef DISABLE_OPENCV
 void libRobot::imageViewer()
 {
+    // bounded timeouts: an unreachable camera must not block disconnecting for ~30 s
+    const std::vector<int> streamParams={cv::CAP_PROP_OPEN_TIMEOUT_MSEC,2000,cv::CAP_PROP_READ_TIMEOUT_MSEC,2000};
     cv::VideoCapture cap;
-    cap.open(camera_link);
+    cap.open(camera_link,cv::CAP_FFMPEG,streamParams);
     cv::Mat frameBuf;
     while(1)
     {
@@ -218,11 +286,14 @@ void libRobot::imageViewer()
         if(readyFuture.wait_for(std::chrono::seconds(0))==std::future_status::ready)
             break;
         cap >> frameBuf;
-
-
-
-
-        std::cout<<"doslo toto "<<frameBuf.rows<<" "<<frameBuf.cols<<std::endl;
+        if(frameBuf.empty())
+        {
+            // stream not available (yet): do not spin, try again shortly
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if(!cap.isOpened())
+                cap.open(camera_link,cv::CAP_FFMPEG,streamParams);
+            continue;
+        }
 
 
         // tu sa vola callback..
