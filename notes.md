@@ -1,0 +1,11 @@
+Notes on running the DemoRMR:
+- Robot connections takes too much space. I would like it Smaller, and visually more alarming, when disconnected, so that it is clear that connection needs to be established. After connecting, it can be just a small portion of the screen
+- The camera view needs to 
+- Separate the top bar from the rest of the windows, for example by border.
+- move the save, load, clear return to dock and mission control controls to the top panel. 
+- Leave the manual control arrows where they are only in a "development mode". Add a macro or something to hide them during the "production". 
+- make the camera button show the camera view in the place of the main LiDAR view
+- We need an indication of mission success during and after completion - mission was successful if a ball was located. 
+- In the Camera window, move the play, rewind and speed controls to the center
+- remove events, and make the position info status more readable (split into rows). Also, in the real run, we wont have info about the true position, just the AMCL
+- the docking will be guided with 3 IR sensors, we will test that on the real robot only. 
