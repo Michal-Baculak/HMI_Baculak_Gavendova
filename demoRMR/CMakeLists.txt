@@ -2,6 +2,8 @@
 # je vidno.
 add_executable(demoRMR
     main.cpp
+    balldetector.cpp
+    balldetector.h
     geometry.h
     mainwindow.cpp
     mainwindow.h
@@ -13,10 +15,13 @@ add_executable(demoRMR
     mission.h
     missioncontroller.cpp
     missioncontroller.h
+    outcomeoverlay.cpp
+    outcomeoverlay.h
     recording.cpp
     recording.h
     replaypage.cpp
     replaypage.h
+    resources.qrc
     robot.cpp
     robot.h
     scan.cpp
@@ -42,6 +47,16 @@ target_link_libraries(demoRMR PRIVATE
 
 if(NOT DISABLE_AMCL)
     target_link_libraries(demoRMR PRIVATE amcl)
+endif()
+
+# Development mode shows the manual drive pad (and arrow-key driving).
+# AUTO = on in Debug builds, off in Release ("production") builds.
+set(HMI_DEV_MODE "AUTO" CACHE STRING "Manual drive controls: AUTO (Debug only), ON or OFF")
+set_property(CACHE HMI_DEV_MODE PROPERTY STRINGS AUTO ON OFF)
+if(HMI_DEV_MODE STREQUAL "AUTO")
+    target_compile_definitions(demoRMR PRIVATE $<$<CONFIG:Debug>:HMI_DEV_MODE>)
+elseif(HMI_DEV_MODE)
+    target_compile_definitions(demoRMR PRIVATE HMI_DEV_MODE)
 endif()
 
 # Bundled maps for the map selection screen (bin/maps): the lab map and the

@@ -1,24 +1,19 @@
 #ifndef SENSORVIEW_H
 #define SENSORVIEW_H
 
-#include "scan.h"
-
 #include <QImage>
 #include <QWidget>
 
-// Camera image or a robot-centred lidar view (forward = up), switchable.
+// Camera image, fitted into the widget. A detected ball is outlined in red.
 class SensorView : public QWidget
 {
     Q_OBJECT
 public:
-    enum class Mode { Camera, Lidar };
-
     explicit SensorView(QWidget *parent = nullptr);
-    void setMode(Mode mode);
-    Mode mode() const { return m_mode; }
     void setFrame(const QImage &frame);
-    void setScan(const Scan &scan);
     void setNoSignalText(const QString &text);
+    // Normalized (0..1) box of the detected ball; an empty box clears the mark.
+    void setDetection(const QRectF &box);
 
     QSize sizeHint() const override { return QSize(320, 240); }
 
@@ -26,9 +21,8 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
-    Mode m_mode = Mode::Camera;
     QImage m_frame;
-    Scan m_scan;
+    QRectF m_detection;
     QString m_noSignal = "No camera signal";
 };
 

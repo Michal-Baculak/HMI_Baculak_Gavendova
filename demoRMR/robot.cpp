@@ -11,6 +11,7 @@ constexpr double kWheelBaseMm = 230.0;
 constexpr double kBatteryFull = 16.7;
 constexpr double kBatteryEmpty = 13.2;
 constexpr int kCommandTimeoutMs = 500;
+constexpr int kDetectionPeriodMs = 150;
 } // namespace
 
 robot::robot(QObject *parent) : QObject(parent)
@@ -18,6 +19,7 @@ robot::robot(QObject *parent) : QObject(parent)
     qRegisterMetaType<LaserMeasurement>("LaserMeasurement");
     qRegisterMetaType<RobotSample>("RobotSample");
     qRegisterMetaType<Pose>("Pose");
+    qRegisterMetaType<BallSighting>("BallSighting");
 }
 
 robot::~robot()
@@ -175,6 +177,12 @@ int robot::processThisCamera(cv::Mat cameraData)
     const QImage frame(cameraData.data, cameraData.cols, cameraData.rows, int(cameraData.step),
                        QImage::Format_BGR888);
     emit cameraFrame(frame.copy());
+    // The detector runs here, in the camera thread, so the GUI thread stays free.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_lastDetection >= std::chrono::milliseconds(kDetectionPeriodMs)) {
+        m_lastDetection = now;
+        emit ballSighting(m_detector->detect(cameraData));
+    }
     return 0;
 }
 #endif

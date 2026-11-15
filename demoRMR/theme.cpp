@@ -44,9 +44,9 @@ void Theme::apply()
     c.warning = QColor("#E09A00");
     c.danger = QColor("#C62828");
     c.mapWall = QColor("#1B1F27");
-    c.unsafeZone = QColor(198, 40, 40, 38);
     c.operationPoint = QColor("#E07B00");
-    c.lidar = QColor("#D81B60");
+    c.lidar = QColor("#1FA34A");   // LiDAR points are green in both modes
+    c.ball = QColor("#E01010");
     if (m_pink) {
         c.background = QColor("#FFF6F9");
         c.surface = QColor("#FBE4EC");
@@ -55,7 +55,6 @@ void Theme::apply()
         c.text = QColor("#2A1520");
         c.muted = QColor("#6B4558");
         c.primary = QColor("#B3286F");
-        c.lidar = QColor("#1F5FA8");
     } else {
         c.background = QColor("#F3F7FC");
         c.surface = QColor("#E3ECF7");
@@ -65,6 +64,8 @@ void Theme::apply()
         c.muted = QColor("#4F5D70");
         c.primary = QColor("#1F5FA8");
     }
+    // The inflated wall zone follows the colour mode.
+    c.unsafeZone = QColor(c.primary.red(), c.primary.green(), c.primary.blue(), 48);
     c.route = c.primary;
     c.transitPoint = c.primary;
     c.robot = c.text;
@@ -103,6 +104,17 @@ QPushButton[role="stop"][latched="true"] { background: #FFFFFF; color: @danger@;
 QPushButton[role="record"][recording="true"] { background: @danger@; color: #FFFFFF; border-color: #7F1414; }
 QPushButton[role="tool"] { min-width: 40px; }
 QPushButton[role="pad"] { font-size: 20px; min-width: 52px; min-height: 32px; }
+QFrame[role="toppanel"] { background: @surface@; border: 2px solid @border@; border-radius: 10px; }
+QFrame[role="toppanel"] QLabel { background: transparent; }
+QFrame[role="vsep"] { background: @border@; min-width: 2px; max-width: 2px; border: none; }
+QFrame[role="conn"] { background: @bg@; border: 1px solid @border@; border-radius: 8px; }
+QFrame[role="conn"][state="alarm"] { background: @danger@; border: 3px solid #7F1414; }
+QFrame[role="conn"][state="alarm"][blink="true"] { border-color: #FFFFFF; }
+QFrame[role="conn"][state="warn"] { background: #FFB000; border: 2px solid #8A5F00; }
+QFrame[role="conn"][state="alarm"] QLabel { color: #FFFFFF; font-weight: bold; font-size: 17px; }
+QFrame[role="conn"][state="warn"] QLabel { color: #1A1300; font-weight: bold; }
+QLabel[role="ball"][found="true"] { background: @ok@; color: #FFFFFF; border-radius: 6px; padding: 4px 6px; font-weight: bold; }
+QLabel[role="ball"][found="false"] { color: @muted@; font-weight: bold; }
 QLabel[role="banner"] { border-radius: 8px; padding: 8px 12px; font-weight: bold; font-size: 15px; }
 QLabel[role="banner"][level="danger"] { background: @danger@; color: #FFFFFF; }
 QLabel[role="banner"][level="warn"] { background: #FFB000; color: #1A1300; }

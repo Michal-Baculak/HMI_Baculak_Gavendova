@@ -4,34 +4,73 @@
 
 1. **Select map** – the start screen shows *NO MAP LOADED*. Use *SELECT MAP…* or a bundled map
    (`maps/simulator.txt` = Kobuki simulator world, `maps/mapa.txt` = lab map).
-2. **Connect** – enter the robot IP (only editable while disconnected) and press *Connect*.
-   AMCL localizes in the selected map. If the status does not reach *Localized*, use
-   **⌖ Set pose**: press on the robot's position and drag towards its heading.
-   The first confirmed pose also places the dock (it can be moved with **⌂ Set dock**).
-3. **Plan** – top tool bar:
+2. **Connect** – the connection box in the top panel is red and blinking while the robot is not
+   connected. Enter the robot IP (editable only while disconnected) and press *Connect*; the box then
+   shrinks to a short status line. AMCL localizes in the selected map. If the status does not reach
+   *Localized*, use **⌖ Set pose**: press on the robot's position and drag towards its heading.
+   The first confirmed pose also places the dock unless the operator removed it.
+3. **Plan** – second row of the top panel:
    * **+ Transit / + Operation** – tap the map to append a point; tapping on a route leg inserts the
-     point into that leg. Operation points: the robot turns a full circle and beeps there.
-   * **− Remove** – tap a point. **✥ Move** – drag a point.
+     point into that leg. At an operation point the robot turns a full circle, beeps and a picture
+     pops up in the middle of the map while it turns.
+   * **− Remove** – tap a point, or the dock to remove it. **✥ Move** – drag a point.
+     **⌂ Set dock** places the docking station.
    * The green/red circle under the cursor shows whether the robot fits there. Points in a wall or
-     closer than 23 cm to a wall (tinted zone) are rejected with a message and a red ✕.
+     closer than 23 cm to a wall (zone tinted in the colour of the current mode) are rejected with a
+     message and a red ✕.
    * A leg crossing a wall is drawn red with a ! marker; *Start* and adding further points are
      blocked until the point is moved or removed.
-   * *Save* / *Load* store the route as JSON (millimetres in the map frame) in `missions/`.
-4. **Execute** – *▶ Start*, *❚❚ Pause* / *▶ Resume*, *■ Abort*. *then dock* returns to the dock after
-   the mission, *⌂ Return to dock* does it on demand. The mission card shows the current point,
-   remaining distance and speed. Every mission is recorded automatically.
-5. **Safety** – the red **STOP** button (or Space / Esc) stops the robot at once and latches until
+   * *Save* / *Load* / *Clear* (first row) store the route as JSON (millimetres in the map frame) in
+     `missions/`.
+4. **Execute** – *▶ Start*, *❚❚ Pause* / *▶ Resume*, *■ Abort*, *⌂ Return to dock* (first row). The
+   mission card on the left shows the current point, remaining distance, speed and the ball search
+   state. Every mission is recorded automatically.
+5. **Object search** – during a mission the camera is searched for the ball (see below). When it is
+   found, a beep sounds, the ball is drawn on the map as a full red circle, a photo is saved to
+   `photos/` and the mission card shows *BALL FOUND*. A mission is **successful** when the ball was
+   found: at its end confetti is shown, otherwise a *YOU FAILED* screen (tap to close either).
+6. **Views** – *Camera view* / *Map view* swaps the large view and the small view in the right column.
+7. **Safety** – the red **STOP** button (or Space / Esc) stops the robot at once and latches until
    *RELEASE STOP*. A pressed bumper triggers it too. The robot stops in front of obstacles on the
    route and continues 1.5 s after the way is free; it also stops when LiDAR or robot data is
    missing (robot side: a command not refreshed for 0.5 s is replaced by stop).
-6. **Manual drive** – hold the arrow buttons or the arrow keys / WASD. Driving towards an obstacle
-   closer than 38 cm is blocked.
-7. **Recordings** – *● RECORD* records manually; *RECORDINGS* opens playback (−5 s, play/pause, +5 s,
-   timeline, speed 0.25–4×) showing the robot, AMCL pose, LiDAR, camera frame and events.
+8. **Manual drive** (development mode only) – hold the arrow buttons or the arrow keys / WASD.
+   Driving towards an obstacle closer than 38 cm is blocked.
+9. **Recordings** – *● RECORD* records manually; *RECORDINGS* opens playback (−5 s, play/pause, +5 s
+   and speed 0.25–4× centred under the map, timeline above them) showing the robot, AMCL estimate
+   (dashed), LiDAR, camera frame and the found ball; the panel on the right lists time, AMCL estimate,
+   fused pose, odometry, battery, LiDAR points and ball position one per row.
 
-Alarms are shown in the banner above the map (red = danger, yellow = warning): safety stop,
+Alarms are shown in the banner above the large view (red = danger, yellow = warning): safety stop,
 connection lost, obstacle on route, missing LiDAR data, low battery, blocked route, robot out of the
 mission map (LiDAR does not match the map), robot off the planned route.
+
+### Development / production mode
+
+`HMI_DEV_MODE` (CMake cache, `AUTO` by default) controls the manual drive pad and arrow-key driving:
+`AUTO` = shown in Debug builds only, `ON` / `OFF` force it for every build. Development builds have
+*[development mode]* in the window title.
+
+### Ball detection
+
+`balldetector.h` defines a `BallDetector` interface; `createBallDetector()` returns the current
+implementation, so a YOLO detector (e.g. an ONNX model through `cv::dnn`) can replace it without
+touching the rest of the HMI. The current `HoughBallDetector` runs in the camera thread about 6× per
+second: the frame is downscaled to 320 px, `cv::HoughCircles` runs on the blurred grey image and on
+the saturation channel (an orange ball is as bright as the grey floor), and a
+circle is accepted only if at least 70 % of its outline lies on Canny edges (a corner or a wall
+segment gives only partial support), its colour differs enough from a ring around it, and it is not
+cut by the image border. Bearing comes from the image column and a 60°
+horizontal field of view (`kCameraFovDeg`). Depth is the LiDAR return in that direction; if that is
+more than twice the distance the ball's size in the image allows (ball below the scan plane), the
+size estimate is used (ball radius 11 cm, `kBallRadiusMm` in `mainwindow.cpp`). Three consistent sightings in a row are needed; later sightings refine
+the position. The ball is searched for only during a mission (not on the way to the dock) and only
+while the robot is localized.
+
+### Docking
+
+*Return to dock* drives back along the mission points to the stored dock pose. Final docking on the
+real robot will use the Kobuki's 3 IR dock sensors; this is tested on the real robot only.
 
 ## Files next to the executable
 
@@ -39,7 +78,8 @@ mission map (LiDAR does not match the map), robot off the planned route.
 | --- | --- |
 | `maps/` | occupancy grids in the AMCL format (`offsetX offsetY res res`, res = cells per mm) |
 | `missions/` | saved routes |
-| `recordings/<date_time>/` | `meta.json`, `data.csv` (ODOM, AMCL, POSE, LIDAR, CAM, EVENT lines on one clock), `frames/*.jpg` |
+| `recordings/<date_time>/` | `meta.json`, `data.csv` (ODOM, AMCL, POSE, LIDAR, CAM, EVENT, BALL lines on one clock), `frames/*.jpg` |
+| `photos/ball_*.jpg` | camera photo at the moment the ball was found, ball marked |
 | `logs/mission_*.csv` | controller diagnostics at 20 Hz (pose, target, heading error, command, front clearance, map fit) |
 
 `maps/priestor_to_map.py` regenerates `simulator.txt` from the simulator's `priestor.txt`.
@@ -51,7 +91,9 @@ mission map (LiDAR does not match the map), robot off the planned route.
 | `mapgrid` | map loading, world (mm) ↔ cell conversion, wall clearance |
 | `mission` | waypoints, route collision check, JSON files |
 | `missioncontroller` | waypoint following, operation task, obstacle wait, dock alignment |
-| `robot` | Qt wrapper of libRobot: odometry, velocity command watchdog, camera frames |
-| `mapview`, `sensorview` | map drawing and editing, camera / LiDAR panel, battery |
+| `robot` | Qt wrapper of libRobot: odometry, velocity command watchdog, camera frames, detector |
+| `mapview`, `sensorview` | map drawing and editing, camera panel with detection mark, battery |
+| `balldetector` | ball detection in the camera image (OpenCV) |
+| `outcomeoverlay` | mission outcome animation (confetti / YOU FAILED) |
 | `recording`, `replaypage` | recorder and playback window |
 | `mainwindow`, `theme` | pages, control loop (20 Hz), alarms, colour modes |

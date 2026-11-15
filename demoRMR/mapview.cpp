@@ -14,12 +14,13 @@ constexpr double kHitRadiusPx = 22.0;   // generous for touch
 constexpr double kRobotRadiusMm = 177.0; // Kobuki footprint
 constexpr int kRejectedMs = 2500;
 constexpr double kOverlayStripPx = 48.0;
+constexpr double kBallRadiusMm = 110.0;
 } // namespace
 
 MapView::MapView(QWidget *parent) : QWidget(parent)
 {
     setMouseTracking(true);
-    setMinimumSize(320, 240);
+    setMinimumSize(200, 150);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_blinkTimer.setInterval(450);
     connect(&m_blinkTimer, &QTimer::timeout, this, [this] {
@@ -64,6 +65,18 @@ void MapView::showRejected(const QPointF &world)
     update();
 }
 
+void MapView::setOverlayStrip(bool reserve)
+{
+    m_overlayStrip = reserve;
+    update();
+}
+
+void MapView::setPopup(const QImage &image)
+{
+    m_popup = image;
+    update();
+}
+
 void MapView::buildUnsafeImage()
 {
     m_unsafeImage = QImage();
@@ -88,7 +101,7 @@ QRectF MapView::mapRect() const
         return QRectF();
     const QRectF world = m_map->worldBounds();
     // The bottom strip stays free for the overlays (battery, messages).
-    const QRectF area = QRectF(rect()).adjusted(8, 8, -8, -kOverlayStripPx);
+    const QRectF area = QRectF(rect()).adjusted(8, 8, -8, m_overlayStrip ? -kOverlayStripPx : -8);
     const double s = std::min(area.width() / world.width(), area.height() / world.height());
     const QSizeF size(world.width() * s, world.height() * s);
     return QRectF(area.center() - QPointF(size.width() / 2, size.height() / 2), size);
@@ -132,6 +145,11 @@ int MapView::pointAt(const QPointF &widgetPos) const
         }
     }
     return best;
+}
+
+bool MapView::dockAt(const QPointF &widgetPos) const
+{
+    return m_scene.hasDock && distance(toWidget(m_scene.dock.point()), widgetPos) <= kHitRadiusPx;
 }
 
 void MapView::paintEvent(QPaintEvent *)
@@ -191,6 +209,14 @@ void MapView::paintEvent(QPaintEvent *)
 
     drawPoints(p);
 
+    // Found ball: full red circle at its real size (never smaller than a few pixels).
+    for (const QPointF &b : m_scene.balls) {
+        const double radius = std::max(7.0, kBallRadiusMm * pixelsPerMm());
+        p.setPen(QPen(QColor(90, 0, 0), 1.5));
+        p.setBrush(c.ball);
+        p.drawEllipse(toWidget(b), radius, radius);
+    }
+
     if (m_scene.hasGhost)
         drawRobot(p, m_scene.ghost, c.muted, false);
     if (m_scene.hasRobot)
@@ -236,7 +262,15 @@ void MapView::paintEvent(QPaintEvent *)
         p.drawEllipse(x, 16, 16);
     }
 
-    drawScaleBar(p);
+    // Operation task picture: centred, half of the map size.
+    if (!m_popup.isNull()) {
+        const QSizeF size = QSizeF(m_popup.size()).scaled(r.size() / 2.0, Qt::KeepAspectRatio);
+        const QRectF box(r.center() - QPointF(size.width() / 2, size.height() / 2), size);
+        p.setPen(QPen(c.primary, 4));
+        p.setBrush(Qt::NoBrush);
+        p.drawImage(box, m_popup);
+        p.drawRect(box);
+    }
 }
 
 void MapView::drawRoute(QPainter &p)
@@ -338,22 +372,6 @@ void MapView::drawWarning(QPainter &p, const QPointF &center, double size)
     p.drawPoint(center + QPointF(0, size * 0.26));
 }
 
-void MapView::drawScaleBar(QPainter &p)
-{
-    const ThemeColors &c = Theme::instance().colors();
-    const QRectF r = mapRect();
-    const double len = 1000.0 * pixelsPerMm();
-    const QPointF a = r.bottomLeft() + QPointF(12, -12);
-    p.setPen(QPen(c.text, 2));
-    p.drawLine(a, a + QPointF(len, 0));
-    p.drawLine(a, a + QPointF(0, -5));
-    p.drawLine(a + QPointF(len, 0), a + QPointF(len, -5));
-    QFont f = font();
-    f.setPixelSize(11);
-    p.setFont(f);
-    p.drawText(QRectF(a + QPointF(0, -20), QSizeF(len, 14)), Qt::AlignCenter, "1 m");
-}
-
 void MapView::mousePressEvent(QMouseEvent *event)
 {
     if (!m_map || event->button() != Qt::LeftButton)
@@ -395,7 +413,10 @@ void MapView::mouseReleaseEvent(QMouseEvent *event)
         emit addRequested(toWorld(pos), m_tool == Tool::AddOperation);
         break;
     case Tool::Remove:
-        emit removeRequested(pointAt(pos));
+        if (pointAt(pos) < 0 && dockAt(pos))
+            emit dockRemoveRequested();
+        else
+            emit removeRequested(pointAt(pos));
         break;
     case Tool::Move:
         if (m_dragIndex >= 0) {

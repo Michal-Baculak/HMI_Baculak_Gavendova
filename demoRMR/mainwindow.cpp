@@ -1,17 +1,19 @@
 #include "mainwindow.h"
 
+#include "outcomeoverlay.h"
 #include "replaypage.h"
 #include "sensorview.h"
 #include "theme.h"
 
 #include <QButtonGroup>
-#include <QCheckBox>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
+#include <QPainter>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -26,6 +28,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
 constexpr int kControlPeriodMs = 50;          // 20 Hz control loop
@@ -46,6 +49,9 @@ constexpr double kAmclJumpMm = 400.0;         // AMCL estimates further from the
 constexpr double kAmclJumpRad = 0.5;
 constexpr int kLowBattery = 25;
 constexpr int kCriticalBattery = 10;
+constexpr double kBallRadiusMm = 110.0;       // searched ball (simulator / lab ball), used for the range estimate
+constexpr double kBallMaxRangeMm = 4000.0;    // farther detections are too inaccurate to place on the map
+constexpr int kBallConfirmations = 3;         // consecutive sightings before the ball counts as found
 
 QString appDir(const QString &name)
 {
@@ -106,11 +112,16 @@ double distanceToSegment(const QPointF &p, const QPointF &a, const QPointF &b)
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
+#ifdef HMI_DEV_MODE
+    setWindowTitle("Kobuki HMI – Supervisory control  [development mode]");
+#else
     setWindowTitle("Kobuki HMI – Supervisory control");
+#endif
     // Only the width is forced; the minimum height follows from the layout, so
     // widgets can never be squeezed on top of each other.
     setMinimumWidth(1000);
     resize(1280, 800);
+    m_operationImage = QImage(":/assets/hi.jpg");
 
     m_pages = new QStackedWidget(this);
     setCentralWidget(m_pages);
@@ -125,13 +136,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(&m_robot, &robot::amclPose, this, &MainWindow::onAmclPose);
     connect(&m_robot, &robot::lidarData, this, &MainWindow::onLidar);
     connect(&m_robot, &robot::cameraFrame, this, &MainWindow::onCameraFrame);
+    connect(&m_robot, &robot::ballSighting, this, &MainWindow::onBallSighting);
 
     connect(&m_mission, &MissionController::stateChanged, this, &MainWindow::onMissionState);
     connect(&m_mission, &MissionController::waypointReached, this, [this](int index, bool operation) {
-        logEvent(QString("Point %1 reached%2").arg(index + 1).arg(operation ? " (operation done)" : ""));
+        logEvent(QString("Point %1 reached%2").arg(index + 1).arg(operation ? ", operation done" : ""));
     });
     connect(&m_mission, &MissionController::operationStarted, this, [this](int index) {
         m_robot.beep(880, 40);
+        m_mapView->setPopup(m_operationImage);
         logEvent(QString("Operation task at point %1: full turn + beep").arg(index + 1));
     });
 
@@ -144,6 +157,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
     m_toastTimer.setSingleShot(true);
     connect(&m_toastTimer, &QTimer::timeout, m_toast, &QLabel::hide);
+    // The "not connected" box blinks its border so it cannot be overlooked.
+    m_alarmBlink.setInterval(500);
+    connect(&m_alarmBlink, &QTimer::timeout, this, [this] {
+        m_alarmBlinkOn = !m_alarmBlinkOn;
+        Theme::setProperty(m_connectionBox, "blink", m_alarmBlinkOn);
+    });
+    m_alarmBlink.start();
 
     m_controlTimer.setInterval(kControlPeriodMs);
     connect(&m_controlTimer, &QTimer::timeout, this, &MainWindow::controlTick);
@@ -210,17 +230,77 @@ void MainWindow::buildSelectPage()
     m_pages->addWidget(m_selectPage);
 }
 
-QWidget *MainWindow::buildTopBar()
+QWidget *MainWindow::buildConnectionBox()
 {
-    auto *bar = new QWidget(this);
-    auto *layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(0, 0, 0, 0);
+    // Disconnected: a large red, blinking box with the IP field. Connected: a small
+    // status line with a Disconnect button (the IP cannot be edited then).
+    m_connectionBox = new QFrame(this);
+    m_connectionBox->setProperty("role", "conn");
+    auto *layout = new QHBoxLayout(m_connectionBox);
+    layout->setContentsMargins(10, 4, 6, 4);
+    m_connectionLabel = new QLabel(m_connectionBox);
+    m_ipEdit = new QLineEdit(QSettings().value("robot/ip", "127.0.0.1").toString(), m_connectionBox);
+    m_ipEdit->setToolTip("Robot IP address, editable only while disconnected");
+    m_ipEdit->setPlaceholderText("IP address");
+    m_ipEdit->setFixedWidth(140);
+    m_connectButton = makeButton("Connect", "Connect to the robot / simulator", m_connectionBox);
+    m_connectButton->setProperty("role", "primary");
+    connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
+    layout->addWidget(m_connectionLabel);
+    layout->addWidget(m_ipEdit);
+    layout->addWidget(m_connectButton);
+    return m_connectionBox;
+}
 
+QWidget *MainWindow::buildTopPanel()
+{
+    auto *panel = new QFrame(this);
+    panel->setProperty("role", "toppanel");
+    auto *grid = new QGridLayout(panel);
+    grid->setContentsMargins(8, 6, 8, 6);
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(6);
+    auto separator = [panel] {
+        auto *line = new QFrame(panel);
+        line->setProperty("role", "vsep");
+        return line;
+    };
+
+    // Row 1: mission control, route files, view switch.
+    auto *missionRow = new QHBoxLayout;
+    m_startButton = makeButton("▶ Start", "Start the mission from the robot's position", panel);
+    m_startButton->setProperty("role", "primary");
+    m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", panel);
+    m_abortButton = makeButton("■ Abort", "Abort the mission, the robot stops", panel);
+    m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", panel);
+    m_saveButton = makeButton("Save", "Save the route to a file", panel);
+    m_loadButton = makeButton("Load", "Load a route from a file", panel);
+    m_clearButton = makeButton("Clear", "Remove all points", panel);
+    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", panel);
+    m_viewButton->setMinimumWidth(150);
+    for (QPushButton *b : {m_startButton, m_pauseButton, m_abortButton, m_dockButton})
+        missionRow->addWidget(b);
+    missionRow->addWidget(separator());
+    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
+        missionRow->addWidget(b);
+    missionRow->addStretch(1);
+    missionRow->addWidget(m_viewButton);
+    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
+    connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
+    connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
+    connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
+    connect(m_saveButton, &QPushButton::clicked, this, &MainWindow::saveMissionFile);
+    connect(m_loadButton, &QPushButton::clicked, this, &MainWindow::loadMissionFile);
+    connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
+    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
+
+    // Row 2: map editing tools.
+    auto *toolRow = new QHBoxLayout;
     struct ToolDef { MapView::Tool tool; const char *text; const char *tip; };
     const ToolDef tools[] = {
         {MapView::Tool::AddTransit, "+ Transit", "Add a transit point: tap the map. Tapping on a route leg inserts the point there."},
-        {MapView::Tool::AddOperation, "+ Operation", "Add an operation point (robot turns and beeps there)."},
-        {MapView::Tool::Remove, "− Remove", "Remove a point: tap it."},
+        {MapView::Tool::AddOperation, "+ Operation", "Add an operation point: the robot turns a full circle there."},
+        {MapView::Tool::Remove, "− Remove", "Remove a point or the dock: tap it."},
         {MapView::Tool::Move, "✥ Move", "Move a point: drag it."},
         {MapView::Tool::SetPose, "⌖ Set pose", "Tell AMCL where the robot is: press at the robot, drag towards its heading."},
         {MapView::Tool::SetDock, "⌂ Set dock", "Place the docking station: press at the dock, drag towards the docking heading."},
@@ -228,14 +308,15 @@ QWidget *MainWindow::buildTopBar()
     m_tools = new QButtonGroup(this);
     m_tools->setExclusive(false);
     for (const ToolDef &t : tools) {
-        auto *b = makeButton(t.text, t.tip, bar);
+        auto *b = makeButton(t.text, t.tip, panel);
         b->setCheckable(true);
         b->setProperty("role", "tool");
         m_tools->addButton(b, int(t.tool));
-        layout->addWidget(b);
-        if (t.tool == MapView::Tool::Move)
-            layout->addSpacing(14);
+        if (t.tool == MapView::Tool::SetPose)
+            toolRow->addWidget(separator());
+        toolRow->addWidget(b);
     }
+    toolRow->addStretch(1);
     // Exclusive group that also allows "no tool": clicking the active tool turns it off.
     connect(m_tools, &QButtonGroup::idClicked, this, [this](int id) {
         const bool on = m_tools->button(id)->isChecked();
@@ -245,48 +326,47 @@ QWidget *MainWindow::buildTopBar()
         m_mapView->setTool(on ? MapView::Tool(id) : MapView::Tool::None);
     });
 
-    layout->addStretch(1);
-    m_sensorButton = makeButton("\U0001F4F7 Camera", "Switch the sensor view between camera and LiDAR", bar);
-    m_sensorButton->setMinimumWidth(130);
-    connect(m_sensorButton, &QPushButton::clicked, this, [this] {
-        const bool toLidar = m_sensorView->mode() == SensorView::Mode::Camera;
-        m_sensorView->setMode(toLidar ? SensorView::Mode::Lidar : SensorView::Mode::Camera);
-        m_sensorButton->setText(toLidar ? "◎ LiDAR" : "\U0001F4F7 Camera");
-    });
-    layout->addWidget(m_sensorButton);
-    return bar;
+    grid->addWidget(buildConnectionBox(), 0, 0, 2, 1, Qt::AlignVCenter);
+    grid->addWidget(separator(), 0, 1, 2, 1);
+    grid->addLayout(missionRow, 0, 2);
+    grid->addLayout(toolRow, 1, 2);
+    grid->setColumnStretch(2, 1);
+    return panel;
 }
 
 QWidget *MainWindow::buildLeftColumn()
 {
     auto *column = new QWidget(this);
-    column->setFixedWidth(210);
+    column->setFixedWidth(180);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
 
     auto *card = makeCard(column);
     auto *c = new QVBoxLayout(card);
-    c->addWidget(makeTitle("ROBOT CONNECTION", card));
-    m_ipEdit = new QLineEdit(QSettings().value("robot/ip", "127.0.0.1").toString(), card);
-    m_ipEdit->setToolTip("Robot IP address (can be changed only while disconnected)");
-    m_ipEdit->setPlaceholderText("IP address");
-    c->addWidget(m_ipEdit);
-    m_connectButton = makeButton("Connect", "Connect to the robot / simulator", card);
-    m_connectButton->setProperty("role", "primary");
-    connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
-    c->addWidget(m_connectButton);
-    m_connectionLabel = new QLabel(card);
+    c->setContentsMargins(8, 8, 8, 8);
+    c->addWidget(makeTitle("MISSION", card));
+    m_missionLabel = new QLabel(card);
+    m_missionLabel->setWordWrap(true);
+    c->addWidget(m_missionLabel);
+    m_progress = new QProgressBar(card);
+    m_progress->setRange(0, 100);
+    c->addWidget(m_progress);
+    m_ballLabel = new QLabel(card);
+    m_ballLabel->setProperty("role", "ball");
+    m_ballLabel->setWordWrap(true);
+    c->addWidget(m_ballLabel);
+    c->addSpacing(6);
+    c->addWidget(makeTitle("ROBOT", card));
     m_localizationLabel = new QLabel(card);
     m_localizationLabel->setWordWrap(true);
     m_poseLabel = new QLabel(card);
-    m_poseLabel->setProperty("role", "muted");
-    c->addWidget(m_connectionLabel);
     c->addWidget(m_localizationLabel);
     c->addWidget(m_poseLabel);
+    c->addSpacing(6);
     m_mapLabel = new QLabel(card);
     m_mapLabel->setProperty("role", "muted");
     m_mapLabel->setWordWrap(true);
-    m_changeMapButton = makeButton("Change map", "Select another map (only while disconnected)", card);
+    m_changeMapButton = makeButton("Change map", "Select another map, only while disconnected", card);
     connect(m_changeMapButton, &QPushButton::clicked, this, [this] {
         m_selectError->clear();
         m_pages->setCurrentWidget(m_selectPage);
@@ -305,12 +385,12 @@ QWidget *MainWindow::buildLeftColumn()
         else
             engageSafetyStop("operator");
     });
-    m_themeButton = makeButton("PINK / BLUE MODE", "Switch the colour design", column);
+    m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
     connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
-    m_recordButton = makeButton("●  RECORD", "Start / stop recording (odometry, AMCL, LiDAR, camera)", column);
+    m_recordButton = makeButton("●  RECORD", "Start / stop recording of odometry, AMCL, LiDAR and camera", column);
     m_recordButton->setProperty("role", "record");
     connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
-    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window (playback)", column);
+    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
     connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
         if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
             showToast("Stop the robot / mission before opening recordings.", true);
@@ -319,8 +399,8 @@ QWidget *MainWindow::buildLeftColumn()
         m_replayPage->refreshList();
         m_pages->setCurrentWidget(m_replayPage);
     });
-    for (QPushButton *b : {m_stopButton, m_themeButton, m_recordButton, m_recordingsButton}) {
-        b->setMinimumHeight(b == m_stopButton ? 64 : 44);
+    for (QPushButton *b : {m_themeButton, m_recordButton, m_recordingsButton, m_stopButton}) {
+        b->setMinimumHeight(b == m_stopButton ? 64 : 40);
         layout->addWidget(b);
     }
     return column;
@@ -329,56 +409,24 @@ QWidget *MainWindow::buildLeftColumn()
 QWidget *MainWindow::buildRightColumn()
 {
     auto *column = new QWidget(this);
-    column->setFixedWidth(330);
+    column->setFixedWidth(270);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    // The sensor view takes the height left over by the cards below it.
+    // Small view: the camera, or the map after the views were swapped.
     m_sensorView = new SensorView(column);
-    layout->addWidget(m_sensorView, 1);
+    auto *slot = new QWidget(column);
+    slot->setFixedHeight(210);
+    m_sideSlot = new QVBoxLayout(slot);
+    m_sideSlot->setContentsMargins(0, 0, 0, 0);
+    m_sideSlot->addWidget(m_sensorView);
+    layout->addWidget(slot);
 
-    auto *mission = makeCard(column);
-    auto *m = new QGridLayout(mission);
-    m->addWidget(makeTitle("MISSION", mission), 0, 0, 1, 3);
-    m_missionLabel = new QLabel(mission);
-    m_missionLabel->setWordWrap(true);
-    m->addWidget(m_missionLabel, 1, 0, 1, 3);
-    m_progress = new QProgressBar(mission);
-    m_progress->setRange(0, 100);
-    m->addWidget(m_progress, 2, 0, 1, 3);
-    m_startButton = makeButton("▶ Start", "Start the mission from the robot's position", mission);
-    m_startButton->setProperty("role", "primary");
-    m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", mission);
-    m_abortButton = makeButton("■ Abort", "Abort the mission (robot stops)", mission);
-    m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", mission);
-    m_dockAfterMission = new QCheckBox("then dock", mission);
-    m_dockAfterMission->setToolTip("Return to the dock automatically when the mission is completed");
-    m_dockAfterMission->setFocusPolicy(Qt::NoFocus);
-    m_saveButton = makeButton("Save", "Save the route to a file", mission);
-    m_loadButton = makeButton("Load", "Load a route from a file", mission);
-    m_clearButton = makeButton("Clear", "Remove all points", mission);
-    m->addWidget(m_startButton, 3, 0);
-    m->addWidget(m_pauseButton, 3, 1);
-    m->addWidget(m_abortButton, 3, 2);
-    m->addWidget(m_dockButton, 4, 0, 1, 2);
-    m->addWidget(m_dockAfterMission, 4, 2);
-    m->addWidget(m_saveButton, 5, 0);
-    m->addWidget(m_loadButton, 5, 1);
-    m->addWidget(m_clearButton, 5, 2);
-    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
-    connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
-    connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
-    connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
-    connect(m_saveButton, &QPushButton::clicked, this, &MainWindow::saveMissionFile);
-    connect(m_loadButton, &QPushButton::clicked, this, &MainWindow::loadMissionFile);
-    connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
-    layout->addWidget(mission);
-
-    // Manual drive: hold a button (or arrow keys / WASD) to drive, release to stop.
-    // Inverted-T layout like the arrow keys.
+#ifdef HMI_DEV_MODE
+    // Manual drive (development mode only): hold a button, or the arrow keys / WASD.
     auto *drive = makeCard(column);
     auto *d = new QGridLayout(drive);
-    d->addWidget(makeTitle("MANUAL DRIVE  (hold to drive)", drive), 0, 0, 1, 3);
+    d->addWidget(makeTitle("MANUAL DRIVE", drive), 0, 0, 1, 3);
     struct PadDef { const char *text; int row; int col; double forward; double rotation; };
     const PadDef pads[] = {
         {"▲", 1, 1, kManualSpeed, 0.0},
@@ -387,7 +435,7 @@ QWidget *MainWindow::buildRightColumn()
         {"▶", 2, 2, 0.0, -kManualRotation},
     };
     for (const PadDef &p : pads) {
-        auto *b = makeButton(p.text, "Hold to drive (arrow keys / WASD work too)", drive);
+        auto *b = makeButton(p.text, "Hold to drive; arrow keys / WASD work too", drive);
         b->setProperty("role", "pad");
         const double forward = p.forward, rotation = p.rotation;
         connect(b, &QPushButton::pressed, this, [this, forward, rotation] { setManual(forward, rotation); });
@@ -396,7 +444,26 @@ QWidget *MainWindow::buildRightColumn()
         m_padButtons << b;
     }
     layout->addWidget(drive);
+#endif
+    layout->addStretch(1);
     return column;
+}
+
+void MainWindow::swapViews()
+{
+    // The map and the camera trade places; the overlays stay on the large view.
+    m_cameraMain = !m_cameraMain;
+    QWidget *large = m_cameraMain ? static_cast<QWidget *>(m_sensorView) : m_mapView;
+    QWidget *small = m_cameraMain ? static_cast<QWidget *>(m_mapView) : m_sensorView;
+    m_mainArea->removeWidget(small);
+    m_sideSlot->removeWidget(large);
+    m_mainArea->addWidget(large, 0, 0, 3, 3);
+    m_sideSlot->addWidget(small);
+    m_mapView->setOverlayStrip(!m_cameraMain);
+    for (QWidget *overlay : {static_cast<QWidget *>(m_banner), static_cast<QWidget *>(m_toast),
+                             static_cast<QWidget *>(m_battery), static_cast<QWidget *>(m_outcome)})
+        overlay->raise();
+    m_viewButton->setText(m_cameraMain ? "\U0001F5FA Map view" : "\U0001F4F7 Camera view");
 }
 
 void MainWindow::buildOperatorPage()
@@ -407,6 +474,7 @@ void MainWindow::buildOperatorPage()
     connect(m_mapView, &MapView::addRequested, this, &MainWindow::addPoint);
     connect(m_mapView, &MapView::removeRequested, this, &MainWindow::removePoint);
     connect(m_mapView, &MapView::moveRequested, this, &MainWindow::movePoint);
+    connect(m_mapView, &MapView::dockRemoveRequested, this, &MainWindow::removeDock);
     // Set pose / Set dock are one-shot tools.
     connect(m_mapView, &MapView::poseRequested, this, [this](const Pose &pose) {
         clearTool();
@@ -417,7 +485,8 @@ void MainWindow::buildOperatorPage()
         setDock(pose);
     });
 
-    // Overlays drawn over the map: alarm banner (top), feedback (bottom), battery (bottom-right).
+    // Overlays drawn over the large view: alarm banner (top), feedback (bottom),
+    // battery (bottom-right) and the mission outcome animation (everything).
     m_banner = new QLabel(m_operatorPage);
     m_banner->setProperty("role", "banner");
     m_banner->setWordWrap(true);
@@ -427,24 +496,27 @@ void MainWindow::buildOperatorPage()
     m_toast->setWordWrap(true);
     m_toast->hide();
     m_battery = new BatteryWidget(m_operatorPage);
+    m_outcome = new OutcomeOverlay(m_operatorPage);
 
-    auto *mapArea = new QGridLayout;
-    mapArea->addWidget(m_mapView, 0, 0, 3, 3);
-    mapArea->addWidget(m_banner, 0, 0, 1, 3, Qt::AlignTop);
-    mapArea->addWidget(m_toast, 2, 1, Qt::AlignBottom | Qt::AlignHCenter);
-    mapArea->addWidget(m_battery, 2, 2, Qt::AlignBottom | Qt::AlignRight);
-    mapArea->setRowStretch(1, 1);
-    mapArea->setColumnStretch(1, 1);
-    mapArea->setContentsMargins(0, 0, 0, 0);
+    m_mainArea = new QGridLayout;
+    m_mainArea->addWidget(m_mapView, 0, 0, 3, 3);
+    m_mainArea->addWidget(m_banner, 0, 0, 1, 3, Qt::AlignTop);
+    m_mainArea->addWidget(m_toast, 2, 1, Qt::AlignBottom | Qt::AlignHCenter);
+    m_mainArea->addWidget(m_battery, 2, 2, Qt::AlignBottom | Qt::AlignRight);
+    m_mainArea->addWidget(m_outcome, 0, 0, 3, 3);
+    m_mainArea->setRowStretch(1, 1);
+    m_mainArea->setColumnStretch(1, 1);
+    m_mainArea->setContentsMargins(0, 0, 0, 0);
 
     auto *body = new QHBoxLayout;
     body->addWidget(buildLeftColumn());
-    body->addLayout(mapArea, 1);
+    body->addLayout(m_mainArea, 1);
     body->addWidget(buildRightColumn());
 
     auto *layout = new QVBoxLayout(m_operatorPage);
     layout->setContentsMargins(10, 8, 10, 10);
-    layout->addWidget(buildTopBar());
+    layout->setSpacing(10);
+    layout->addWidget(buildTopPanel());
     layout->addLayout(body, 1);
     m_pages->addWidget(m_operatorPage);
 }
@@ -475,6 +547,8 @@ bool MainWindow::loadMap(const QString &path)
     if (!sameMap) {
         m_points.clear();
         m_hasDock = false;
+        m_dockRemoved = false;
+        m_ballFound = false;
         m_trail.clear();
     }
     m_mapView->setMap(&m_map);
@@ -654,7 +728,8 @@ void MainWindow::toggleConnection()
         m_scan.clear();
         m_trail.clear();
         m_sensorView->setFrame(QImage());
-        m_sensorView->setScan(Scan());
+        m_sensorView->setDetection(QRectF());
+        m_lastFrame = QImage();
         m_obstacles.clear();
         logEvent("Disconnected");
         updateRoute();
@@ -725,7 +800,6 @@ void MainWindow::onLidar(const LaserMeasurement &measurement)
         return;
     m_scan = toScan(measurement);
     m_lastScan.start();
-    m_sensorView->setScan(m_scan);
     m_recorder.addScan(m_scan);
     if (!m_hasPose || m_scan.isEmpty())
         return;
@@ -773,6 +847,7 @@ void MainWindow::onCameraFrame(const QImage &frame)
     if (!m_connected)
         return;
     // The stream runs at up to 30 fps; 10 fps on screen keeps the GUI thread free for control.
+    m_lastFrame = frame;
     if (!m_lastFrameShown.isValid() || m_lastFrameShown.elapsed() >= 100) {
         m_lastFrameShown.start();
         m_sensorView->setFrame(frame);
@@ -798,7 +873,7 @@ void MainWindow::setLocalization(const Pose &pose)
     m_amclRejected = 0;
     m_trail.clear();
     m_fitChanged.start();
-    if (!m_hasDock)
+    if (!m_hasDock && !m_dockRemoved)
         setDock(pose); // the robot usually starts on its docking station
     logEvent(QString("Operator set pose x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
     showToast("Pose sent to AMCL. Wait until the status shows \"Localized\".");
@@ -813,7 +888,123 @@ void MainWindow::setDock(const Pose &pose)
     }
     m_dock = pose;
     m_hasDock = true;
+    m_dockRemoved = false;
     logEvent(QString("Dock set at x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
+}
+
+void MainWindow::removeDock()
+{
+    if (m_mission.isActive() && m_missionIsDocking) {
+        showToast("The robot is driving to the dock - abort first.", true);
+        return;
+    }
+    m_hasDock = false;
+    m_dockRemoved = true;
+    m_atDock = false;
+    logEvent("Dock removed");
+    showToast("Dock removed. Use ⌂ Set dock to place it again.");
+}
+
+// ============================================================ object (ball) search
+
+void MainWindow::onBallSighting(const BallSighting &sighting)
+{
+    if (!m_connected)
+        return;
+    m_detectionBox = sighting.found ? sighting.box : QRectF();
+    m_detectionAge.start();
+    m_sensorView->setDetection(m_detectionBox);
+
+    // The ball is searched for during a mission (not while returning to the dock),
+    // and only a localized robot can place it on the map.
+    const bool searching = m_mission.isActive() && !m_missionIsDocking && m_hasPose && m_localized;
+    if (!sighting.found || !searching)
+        return;
+
+    // Range: depth from the LiDAR return in the ball's direction. If that return is much
+    // farther than the ball's size in the image allows, the ball is below the scan plane
+    // and the LiDAR sees the wall behind it: then the size-based estimate is used.
+    const double sizeRange = kBallRadiusMm / std::tan(std::max(1e-3, sighting.angularRadiusRad));
+    const double bearingDeg = sighting.bearingRad * 180.0 / kPi;
+    const double halfWidthDeg = std::max(2.0, sighting.angularRadiusRad * 180.0 / kPi);
+    double lidarRange = std::numeric_limits<double>::infinity();
+    for (const ScanPoint &p : m_scan) {
+        // RPLidar angles grow clockwise, the bearing counter-clockwise.
+        const double diff = std::abs(normalizeAngle((-p.angleDeg - bearingDeg) * kPi / 180.0)) * 180.0 / kPi;
+        if (diff <= halfWidthDeg && p.distMm > 100.0)
+            lidarRange = std::min(lidarRange, p.distMm);
+    }
+    double range = sizeRange;
+    if (std::isfinite(lidarRange) && lidarRange < 2.0 * sizeRange)
+        range = lidarRange + kBallRadiusMm;
+    if (range > kBallMaxRangeMm)
+        return;
+    const double heading = m_pose.theta + sighting.bearingRad;
+    const QPointF position = m_pose.point() + QPointF(std::cos(heading), std::sin(heading)) * range;
+
+    // A detection counts after a few consistent sightings in a row.
+    if (!m_lastSighting.isValid() || m_lastSighting.elapsed() > 1000
+        || (!m_ballCandidates.isEmpty() && distance(m_ballCandidates.last(), position) > 500.0))
+        m_ballCandidates.clear();
+    m_lastSighting.start();
+    m_ballCandidates << position;
+    if (m_ballCandidates.size() < kBallConfirmations)
+        return;
+    QPointF mean;
+    for (const QPointF &c : m_ballCandidates)
+        mean += c;
+    mean /= m_ballCandidates.size();
+    m_ballCandidates.clear();
+    confirmBall(mean);
+}
+
+void MainWindow::confirmBall(const QPointF &position)
+{
+    if (m_ballFound) {
+        // Already reported: later sightings of the same ball refine its position;
+        // a sighting far away is something else and is ignored.
+        if (distance(m_ball, position) < 500.0)
+            m_ball = 0.7 * m_ball + 0.3 * position;
+        return;
+    }
+    m_ballFound = true;
+    m_ball = position;
+    m_robot.beep(1320, 120);
+    m_recorder.addBall(position);
+    logEvent(QString("Ball found at x=%1 y=%2 m").arg(position.x() / 1000, 0, 'f', 2).arg(position.y() / 1000, 0, 'f', 2));
+
+    // Photo of the moment of detection, with the ball marked.
+    QString photoName;
+    if (!m_lastFrame.isNull()) {
+        QImage photo = m_lastFrame.convertToFormat(QImage::Format_RGB888);
+        QPainter p(&photo);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF box(m_detectionBox.left() * photo.width(), m_detectionBox.top() * photo.height(),
+                         m_detectionBox.width() * photo.width(), m_detectionBox.height() * photo.height());
+        p.setPen(QPen(QColor(224, 16, 16), 3));
+        p.drawEllipse(box.adjusted(-5, -5, 5, 5));
+        p.fillRect(QRectF(0, 0, photo.width(), 28), QColor(0, 0, 0, 170));
+        p.setPen(Qt::white);
+        p.drawText(QRectF(8, 4, photo.width() - 16, 20), Qt::AlignLeft | Qt::AlignVCenter,
+                   QString("Ball  x %1 m  y %2 m   %3").arg(position.x() / 1000, 0, 'f', 2)
+                       .arg(position.y() / 1000, 0, 'f', 2)
+                       .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss")));
+        p.end();
+        photoName = "ball_" + QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss") + ".jpg";
+        if (!photo.save(appDir("photos") + '/' + photoName, "JPG", 90))
+            photoName.clear();
+    }
+    showToast(photoName.isEmpty() ? QString("Ball found – shown on the map.")
+                                  : QString("Ball found – shown on the map, photo saved: photos/%1").arg(photoName));
+}
+
+void MainWindow::showOutcome(bool success, const QString &reason)
+{
+    if (success)
+        m_outcome->play(OutcomeOverlay::Kind::Success, "MISSION SUCCESSFUL",
+                        QString("Ball found at x %1 m, y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
+    else
+        m_outcome->play(OutcomeOverlay::Kind::Failure, "YOU FAILED", reason);
 }
 
 // ============================================================ mission execution
@@ -827,7 +1018,7 @@ bool MainWindow::canMove(QString *reason) const
     else if (m_safetyStop)
         *reason = "release the safety stop first";
     else if (!m_localized)
-        *reason = "the robot is not localized (use ⌖ Set pose or wait)";
+        *reason = "the robot is not localized – use ⌖ Set pose";
     else
         return true;
     return false;
@@ -851,10 +1042,10 @@ void MainWindow::startMission()
         showToast("Mission not started: " + reason + ".", true);
         return;
     }
-    if (!m_hasDock)
-        setDock(m_pose);
     clearTool();
     setManual(0.0, 0.0);
+    m_ballFound = false;
+    m_ballCandidates.clear();
     m_missionIsDocking = false;
     m_atDock = false;
     if (!m_recorder.isRecording())
@@ -891,7 +1082,7 @@ void MainWindow::returnToDock()
 {
     QString reason;
     if (!m_hasDock)
-        reason = "no dock position is known (use ⌂ Set dock)";
+        reason = "no dock position is known – use ⌂ Set dock";
     else if (m_mission.isActive())
         reason = "a mission is running - abort it first";
     else
@@ -933,22 +1124,28 @@ void MainWindow::onMissionState(MissionController::State state)
     if (state == State::Obstacle)
         logEvent(m_scanFresh ? "Obstacle on route - robot stopped and waits"
                              : "LiDAR data missing - robot stopped and waits");
+
+    if (state != State::Operation)
+        m_mapView->setPopup(QImage());
     if (!finished)
         return;
 
     if (state == State::Completed) {
         m_robot.beep(660, 60);
         logEvent(m_missionIsDocking ? "Robot reached the dock" : "Mission completed");
-        showToast(m_missionIsDocking ? "Robot is at the dock." : "Mission completed successfully.");
+        showToast(m_missionIsDocking ? "Robot is at the dock." : "Mission completed.");
     } else {
         logEvent(m_mission.stateText());
         showToast(m_mission.stateText(), true);
     }
-    const bool continueToDock = state == State::Completed && !m_missionIsDocking && m_dockAfterMission->isChecked();
+    // A mission is successful when the ball was found.
+    if (!m_missionIsDocking) {
+        logEvent(m_ballFound ? "Mission successful: ball found" : "Mission failed: ball not found");
+        showOutcome(m_ballFound, state == State::Completed ? "All points visited, the ball was not found."
+                                                           : m_mission.stateText() + ". The ball was not found.");
+    }
     // Deferred: this slot runs inside MissionController::update().
-    QTimer::singleShot(0, this, [this, continueToDock] {
-        if (continueToDock)
-            returnToDock();
+    QTimer::singleShot(0, this, [this] {
         if (m_mission.isActive())
             return;
         m_atDock = m_missionIsDocking && m_mission.state() == State::Completed;
@@ -1042,30 +1239,37 @@ void MainWindow::setManual(double forward, double rotation)
     m_manualRotation = rotation;
 }
 
+// Arrow keys / WASD drive the robot only in development mode (see HMI_DEV_MODE in CMake).
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
+#ifdef HMI_DEV_MODE
     if (event->isAutoRepeat())
         return;
     switch (event->key()) {
-    case Qt::Key_Up: case Qt::Key_W: setManual(kManualSpeed, 0.0); break;
-    case Qt::Key_Down: case Qt::Key_S: setManual(-kManualReverse, 0.0); break;
-    case Qt::Key_Left: case Qt::Key_A: setManual(0.0, kManualRotation); break;
-    case Qt::Key_Right: case Qt::Key_D: setManual(0.0, -kManualRotation); break;
-    default: QMainWindow::keyPressEvent(event);
+    case Qt::Key_Up: case Qt::Key_W: setManual(kManualSpeed, 0.0); return;
+    case Qt::Key_Down: case Qt::Key_S: setManual(-kManualReverse, 0.0); return;
+    case Qt::Key_Left: case Qt::Key_A: setManual(0.0, kManualRotation); return;
+    case Qt::Key_Right: case Qt::Key_D: setManual(0.0, -kManualRotation); return;
+    default: break;
     }
+#endif
+    QMainWindow::keyPressEvent(event);
 }
 
 void MainWindow::keyReleaseEvent(QKeyEvent *event)
 {
+#ifdef HMI_DEV_MODE
     if (event->isAutoRepeat())
         return;
     switch (event->key()) {
     case Qt::Key_Up: case Qt::Key_W: case Qt::Key_Down: case Qt::Key_S:
     case Qt::Key_Left: case Qt::Key_A: case Qt::Key_Right: case Qt::Key_D:
         setManual(0.0, 0.0);
-        break;
-    default: QMainWindow::keyReleaseEvent(event);
+        return;
+    default: break;
     }
+#endif
+    QMainWindow::keyReleaseEvent(event);
 }
 
 void MainWindow::toggleRecording()
@@ -1170,7 +1374,7 @@ void MainWindow::refreshUi()
     // ---- alarms, most severe first
     QStringList danger, warn, info;
     if (m_safetyStop)
-        danger << "SAFETY STOP (" + m_safetyReason + ") – press RELEASE STOP when safe";
+        danger << "SAFETY STOP: " + m_safetyReason + " – press RELEASE STOP when safe";
     if (m_connected && m_hasSample && !dataFresh())
         danger << QString("Connection lost – no robot data for %1 s").arg(m_lastSample.elapsed() / 1000);
     if (m_connected && !m_hasSample && m_connectClock.elapsed() > 3000)
@@ -1187,7 +1391,7 @@ void MainWindow::refreshUi()
     if (!m_route.ok())
         danger << QString("Route blocked at point %1 – move or remove it").arg(m_route.blockedLegs.first() + 1);
     if (m_connected && m_hasPose && !m_localized && m_connectClock.elapsed() > 4000)
-        warn << QString("Robot out of mission map – LiDAR does not match the map (%1 % match). "
+        warn << QString("Robot out of mission map – LiDAR matches the map only by %1 %. "
                         "Map changed or robot lost: use ⌖ Set pose")
                     .arg(qRound(m_mapFit * 100));
     if (active && m_mission.state() == State::Running && m_mission.targetIndex() > 0) {
@@ -1199,7 +1403,7 @@ void MainWindow::refreshUi()
     if (m_manualBlocked && !lidarMissing)
         warn << "Obstacle too close – manual drive in that direction blocked";
     if (!m_obstacles.isEmpty() && !active)
-        info << "Unmapped obstacle near the robot (blinking triangle)";
+        info << "Unmapped obstacle near the robot";
     if (m_mission.state() == State::Paused)
         info << "Mission paused – press ▶ Resume to continue";
 
@@ -1213,28 +1417,35 @@ void MainWindow::refreshUi()
     }
 
     // ---- connection / localization
-    m_ipEdit->setEnabled(!m_connected);
+    m_ipEdit->setVisible(!m_connected);
     m_changeMapButton->setEnabled(!m_connected);
     m_connectButton->setText(m_connected ? "Disconnect" : "Connect");
     Theme::setProperty(m_connectButton, "role", m_connected ? "" : "primary");
+    QString connState;
     if (!m_connected) {
-        m_connectionLabel->setText("○ Disconnected");
-        Theme::setProperty(m_connectionLabel, "state", "off");
+        m_connectionLabel->setText("⚠ ROBOT NOT CONNECTED");
+        connState = "alarm";
     } else if (dataFresh()) {
-        m_connectionLabel->setText("● Connected");
+        m_connectionLabel->setText("● Connected  " + m_ipEdit->text());
         Theme::setProperty(m_connectionLabel, "state", "ok");
+        connState = "ok";
+    } else if (m_hasSample) {
+        m_connectionLabel->setText("✖ CONNECTION LOST");
+        connState = "alarm";
     } else {
-        m_connectionLabel->setText(m_hasSample ? "✖ Connection lost" : "◌ Connecting…");
-        Theme::setProperty(m_connectionLabel, "state", m_hasSample ? "err" : "warn");
+        m_connectionLabel->setText("◌ Connecting to " + m_ipEdit->text() + "…");
+        connState = "warn";
     }
+    Theme::setProperty(m_connectionBox, "state", connState);
     if (!m_connected) {
-        m_localizationLabel->clear();
+        m_localizationLabel->setText("–");
+        Theme::setProperty(m_localizationLabel, "state", "off");
         m_poseLabel->clear();
     } else {
-        m_localizationLabel->setText(m_localized ? QString("✔ Localized (%1 % match)").arg(qRound(m_mapFit * 100))
-                                                 : QString("⚠ Localizing… (%1 % match)").arg(qRound(m_mapFit * 100)));
+        m_localizationLabel->setText(m_localized ? QString("✔ Localized, %1 % match").arg(qRound(m_mapFit * 100))
+                                                 : QString("⚠ Localizing… %1 % match").arg(qRound(m_mapFit * 100)));
         Theme::setProperty(m_localizationLabel, "state", m_localized ? "ok" : "warn");
-        m_poseLabel->setText(m_hasPose ? QString("x %1 m  y %2 m  θ %3°")
+        m_poseLabel->setText(m_hasPose ? QString("x  %1 m\ny  %2 m\nθ  %3°")
                                              .arg(m_pose.x / 1000, 0, 'f', 2)
                                              .arg(m_pose.y / 1000, 0, 'f', 2)
                                              .arg(qRound(m_pose.theta * 180 / kPi))
@@ -1264,6 +1475,18 @@ void MainWindow::refreshUi()
     m_pauseButton->setEnabled(active && m_mission.state() != State::Paused);
     m_abortButton->setEnabled(active);
     m_dockButton->setEnabled(!active);
+    // Object search indication: during the mission and after it ended.
+    if (m_ballFound) {
+        m_ballLabel->setText(QString("● BALL FOUND\nx %1 m  y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
+    } else {
+        const bool searching = active && !m_missionIsDocking;
+        m_ballLabel->setText(searching ? "◌ Searching for the ball…" : "Ball: not found");
+    }
+    Theme::setProperty(m_ballLabel, "found", m_ballFound);
+    if (m_detectionAge.isValid() && m_detectionAge.elapsed() > 800 && !m_detectionBox.isEmpty()) {
+        m_detectionBox = QRectF(); // the camera stopped delivering detector results
+        m_sensorView->setDetection(m_detectionBox);
+    }
     for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
         b->setEnabled(!active);
     for (QAbstractButton *b : m_tools->buttons())
@@ -1291,6 +1514,8 @@ void MainWindow::refreshUi()
     scene.obstacles = m_obstacles;
     scene.hasDock = m_hasDock;
     scene.dock = m_dock;
+    if (m_ballFound)
+        scene.balls << m_ball;
     m_mapView->setScene(scene);
 }
 

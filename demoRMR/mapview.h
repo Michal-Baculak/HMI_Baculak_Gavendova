@@ -36,6 +36,7 @@ public:
         QVector<QPointF> obstacles;    // unmapped obstacles, drawn as blinking warnings
         bool hasDock = false;
         Pose dock;
+        QVector<QPointF> balls;        // found objects, drawn as full red circles
     };
 
     explicit MapView(QWidget *parent = nullptr);
@@ -45,6 +46,10 @@ public:
     void setTool(Tool tool);
     Tool tool() const { return m_tool; }
     void showRejected(const QPointF &world);
+    // The large view keeps a strip at the bottom free for overlays; the small side view does not.
+    void setOverlayStrip(bool reserve);
+    // Picture shown in the middle of the map (half of its size); a null image hides it.
+    void setPopup(const QImage &image);
 
     QPointF toWidget(const QPointF &world) const;
     QPointF toWorld(const QPointF &widgetPos) const;
@@ -52,6 +57,7 @@ public:
 signals:
     void addRequested(const QPointF &world, bool operation);
     void removeRequested(int index);              // -1: nothing under the finger
+    void dockRemoveRequested();                   // Remove tool tapped on the dock
     void moveRequested(int index, const QPointF &world);
     void poseRequested(const Pose &pose);
     void dockRequested(const Pose &pose);
@@ -80,16 +86,18 @@ private:
     QElapsedTimer m_rejectedClock;
     QTimer m_blinkTimer;
     bool m_blinkOn = true;
+    bool m_overlayStrip = true;
+    QImage m_popup;
 
     QRectF mapRect() const;
     double pixelsPerMm() const;
     int pointAt(const QPointF &widgetPos) const;
+    bool dockAt(const QPointF &widgetPos) const;
     void buildUnsafeImage();
     void drawRoute(QPainter &p);
     void drawPoints(QPainter &p);
     void drawRobot(QPainter &p, const Pose &pose, const QColor &color, bool filled);
     void drawWarning(QPainter &p, const QPointF &center, double size);
-    void drawScaleBar(QPainter &p);
 };
 
 #endif // MAPVIEW_H

@@ -22,6 +22,7 @@
 //               LIDAR n a1 d1 a2 d2 ...    raw scan (deg clockwise, mm)
 //               CAM  frames/000001.jpg     camera frame saved next to the file
 //               EVENT text                 mission / safety events
+//               BALL x y                   ball found (map frame, mm)
 class Recorder
 {
 public:
@@ -38,6 +39,7 @@ public:
     void addScan(const Scan &scan);
     void addCamera(const QImage &frame);
     void addEvent(const QString &text);
+    void addBall(const QPointF &position);
 
 private:
     QFile m_file;
@@ -78,7 +80,7 @@ public:
     Scan scanAt(qint64 t) const;
     QString framePathAt(qint64 t) const;
     QVector<QPointF> trailUntil(qint64 t) const;
-    QStringList eventsUntil(qint64 t) const;
+    QVector<QPointF> ballsUntil(qint64 t) const;
 
 private:
     QString m_directory;
@@ -92,7 +94,7 @@ private:
     QVector<Stamped<int>> m_battery;
     QVector<Stamped<Scan>> m_scans;
     QVector<Stamped<QString>> m_frames;
-    QVector<Stamped<QString>> m_events;
+    QVector<Stamped<QPointF>> m_balls;
 };
 
 #endif // RECORDING_H

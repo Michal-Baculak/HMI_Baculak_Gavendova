@@ -44,7 +44,6 @@ private:
     SensorView *m_camera;
     QLabel *m_title;
     QLabel *m_info;
-    QListWidget *m_events;
     QSlider *m_slider;
     QLabel *m_timeLabel;
     QPushButton *m_playButton;

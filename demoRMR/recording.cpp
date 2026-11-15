@@ -123,6 +123,14 @@ void Recorder::addEvent(const QString &text)
     m_out.flush();
 }
 
+void Recorder::addBall(const QPointF &position)
+{
+    if (!isRecording())
+        return;
+    m_out << m_clock.elapsed() << ",BALL," << qRound(position.x()) << ',' << qRound(position.y()) << '\n';
+    m_out.flush();
+}
+
 bool Recording::load(const QString &directory, QString *error)
 {
     *this = Recording();
@@ -155,10 +163,8 @@ bool Recording::load(const QString &directory, QString *error)
         const qint64 t = line.left(firstComma).toLongLong();
         const QString type = line.mid(firstComma + 1, secondComma < 0 ? -1 : secondComma - firstComma - 1);
         m_duration = std::max(m_duration, t);
-        if (type == "EVENT") {
-            m_events.append({t, line.mid(secondComma + 1)});
-            continue;
-        }
+        if (type == "EVENT")
+            continue; // events stay in the file for reading, playback does not show them
         const QStringList f = line.split(',');
         if (type == "POSE") {
             m_poses.append({t, parsePose(f, 2)});
@@ -175,6 +181,8 @@ bool Recording::load(const QString &directory, QString *error)
             m_scans.append({t, scan});
         } else if (type == "CAM") {
             m_frames.append({t, f.value(2)});
+        } else if (type == "BALL") {
+            m_balls.append({t, QPointF(f.value(2).toDouble(), f.value(3).toDouble())});
         }
     }
     if (m_duration == 0 && m_poses.isEmpty()) {
@@ -233,11 +241,11 @@ QVector<QPointF> Recording::trailUntil(qint64 t) const
     return trail;
 }
 
-QStringList Recording::eventsUntil(qint64 t) const
+QVector<QPointF> Recording::ballsUntil(qint64 t) const
 {
-    QStringList list;
-    const int last = indexAt(m_events, t);
+    QVector<QPointF> balls;
+    const int last = indexAt(m_balls, t);
     for (int i = 0; i <= last; ++i)
-        list.append(QString("%1 s  %2").arg(m_events[i].t / 1000.0, 0, 'f', 1).arg(m_events[i].value));
-    return list;
+        balls.append(m_balls[i].value);
+    return balls;
 }

@@ -24,6 +24,7 @@ struct ThemeColors
     QColor operationPoint;
     QColor robot;
     QColor lidar;
+    QColor ball;
     QColor ok;
     QColor warning;
     QColor danger;

@@ -17,15 +17,18 @@
 #include <QTimer>
 
 class BatteryWidget;
+class OutcomeOverlay;
 class ReplayPage;
 class SensorView;
 class QButtonGroup;
-class QCheckBox;
+class QFrame;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QStackedWidget;
+class QVBoxLayout;
 
 class MainWindow : public QMainWindow
 {
@@ -54,11 +57,19 @@ private:
     QLabel *m_toast = nullptr;
     QTimer m_toastTimer;
 
+    OutcomeOverlay *m_outcome = nullptr;
+    QGridLayout *m_mainArea = nullptr;   // large view (map or camera) with overlays
+    QVBoxLayout *m_sideSlot = nullptr;   // small view in the right column
+    bool m_cameraMain = false;
+
     QButtonGroup *m_tools = nullptr;
-    QPushButton *m_sensorButton = nullptr;
+    QPushButton *m_viewButton = nullptr;
+    QFrame *m_connectionBox = nullptr;
     QLineEdit *m_ipEdit = nullptr;
     QPushButton *m_connectButton = nullptr;
     QLabel *m_connectionLabel = nullptr;
+    QTimer m_alarmBlink;
+    bool m_alarmBlinkOn = false;
     QLabel *m_localizationLabel = nullptr;
     QLabel *m_poseLabel = nullptr;
     QLabel *m_mapLabel = nullptr;
@@ -73,7 +84,7 @@ private:
     QPushButton *m_pauseButton = nullptr;
     QPushButton *m_abortButton = nullptr;
     QPushButton *m_dockButton = nullptr;
-    QCheckBox *m_dockAfterMission = nullptr;
+    QLabel *m_ballLabel = nullptr;
     QPushButton *m_saveButton = nullptr;
     QPushButton *m_loadButton = nullptr;
     QPushButton *m_clearButton = nullptr;
@@ -84,6 +95,7 @@ private:
     QVector<Waypoint> m_points;
     RouteCheck m_route;
     bool m_hasDock = false;
+    bool m_dockRemoved = false; // the operator removed the dock: do not place it automatically
     Pose m_dock;
 
     robot m_robot;
@@ -113,6 +125,16 @@ private:
     QElapsedTimer m_fitChanged;
     QVector<QPointF> m_obstacles;
     QVector<QPointF> m_trail;
+    QImage m_lastFrame;
+
+    // ---- object (ball) search
+    QImage m_operationImage;
+    bool m_ballFound = false;       // found during the current / last mission
+    QPointF m_ball;
+    QVector<QPointF> m_ballCandidates; // consecutive sightings not confirmed yet
+    QElapsedTimer m_lastSighting;
+    QRectF m_detectionBox;
+    QElapsedTimer m_detectionAge;
 
     // ---- control
     QTimer m_controlTimer;
@@ -134,7 +156,9 @@ private:
     void buildOperatorPage();
     QWidget *buildLeftColumn();
     QWidget *buildRightColumn();
-    QWidget *buildTopBar();
+    QWidget *buildTopPanel();
+    QWidget *buildConnectionBox();
+    void swapViews();
 
     // ---- map and mission editing
     void clearTool();
@@ -156,6 +180,10 @@ private:
     void onCameraFrame(const QImage &frame);
     void setLocalization(const Pose &pose);
     void setDock(const Pose &pose);
+    void removeDock();
+    void onBallSighting(const BallSighting &sighting);
+    void confirmBall(const QPointF &position);
+    void showOutcome(bool success, const QString &reason);
     bool dataFresh() const;
 
     // ---- mission execution

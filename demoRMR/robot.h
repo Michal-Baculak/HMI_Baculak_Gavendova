@@ -1,6 +1,7 @@
 #ifndef ROBOT_H
 #define ROBOT_H
 
+#include "balldetector.h"
 #include "geometry.h"
 #include "librobot.h"
 
@@ -37,6 +38,8 @@ signals:
     void amclPose(const Pose &pose);
     void lidarData(const LaserMeasurement &scan);
     void cameraFrame(const QImage &frame);
+    // Result of the ball detector, about 6 times per second while the camera runs.
+    void ballSighting(const BallSighting &sighting);
 
 private:
     std::unique_ptr<libRobot> m_com;
@@ -55,6 +58,12 @@ private:
     unsigned short m_prevLeft = 0;
     unsigned short m_prevRight = 0;
     Pose m_odom;
+
+    // Camera thread only.
+    std::chrono::steady_clock::time_point m_lastDetection;
+#ifndef DISABLE_OPENCV
+    std::unique_ptr<BallDetector> m_detector = createBallDetector();
+#endif
 
     int processThisRobot(const TKobukiData &robotdata);
     int processThisLidar(const LaserMeasurement &laserData);

@@ -49,12 +49,9 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     m_camera->setMinimumWidth(240);
     m_camera->setMaximumSize(360, 270);
     m_info = new QLabel(this);
-    m_info->setProperty("role", "muted");
-    m_info->setWordWrap(true);
-    m_events = new QListWidget(this);
-    m_events->setFocusPolicy(Qt::NoFocus);
-    m_events->setWordWrap(true);
-    m_events->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_info->setTextFormat(Qt::RichText);
+    m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_info->setMinimumWidth(240);
 
     m_slider = new QSlider(Qt::Horizontal, this);
     m_slider->setFocusPolicy(Qt::NoFocus);
@@ -84,31 +81,32 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
 
     auto *right = new QVBoxLayout;
     right->addWidget(m_camera);
-    right->addWidget(m_info);
-    auto *eventsTitle = new QLabel("Events", this);
-    eventsTitle->setProperty("role", "title");
-    right->addWidget(eventsTitle);
-    right->addWidget(m_events, 1);
+    right->addWidget(m_info, 1);
 
     auto *body = new QHBoxLayout;
     body->addLayout(left);
     body->addWidget(m_mapView, 1);
     body->addLayout(right);
 
+    auto *timeline = new QHBoxLayout;
+    timeline->addWidget(m_slider, 1);
+    timeline->addWidget(m_timeLabel);
+
+    // Playback controls centred under the map.
     auto *controls = new QHBoxLayout;
+    controls->addStretch(1);
     controls->addWidget(rewind);
     controls->addWidget(m_playButton);
     controls->addWidget(forward);
-    controls->addSpacing(12);
+    controls->addSpacing(16);
     controls->addWidget(new QLabel("Speed", this));
     controls->addWidget(m_speed);
     controls->addStretch(1);
-    controls->addWidget(m_timeLabel);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(header);
     layout->addLayout(body, 1);
-    layout->addWidget(m_slider);
+    layout->addLayout(timeline);
     layout->addLayout(controls);
 
     connect(back, &QPushButton::clicked, this, [this] {
@@ -234,6 +232,7 @@ void ReplayPage::render()
     scene.hasRobot = m_recording.poseAt(m_time, &scene.robot);
     scene.hasGhost = m_recording.amclAt(m_time, &scene.ghost);
     scene.trail = m_recording.trailUntil(m_time);
+    scene.balls = m_recording.ballsUntil(m_time);
     const Scan scan = m_recording.scanAt(m_time);
     if (scene.hasRobot)
         for (const ScanPoint &p : scan)
@@ -246,25 +245,31 @@ void ReplayPage::render()
         m_camera->setFrame(frame.isEmpty() ? QImage() : QImage(frame));
     }
 
+    // One quantity per row. On the real robot the true position is unknown: the map shows
+    // the fused pose (AMCL + odometry, used for control) and the raw AMCL estimate (dashed).
+    auto row = [](const QString &name, const QString &value) {
+        return QString("<tr><td style='padding:3px 10px 3px 0'><b>%1</b></td><td style='padding:3px 0'>%2</td></tr>")
+            .arg(name, value);
+    };
+    auto xyt = [](const Pose &p) {
+        return QString("x %1 m<br>y %2 m<br>θ %3°").arg(p.x / 1000, 0, 'f', 2).arg(p.y / 1000, 0, 'f', 2)
+            .arg(p.theta * 180 / kPi, 0, 'f', 0);
+    };
     Pose odom;
     int battery = 0;
-    QStringList info;
-    if (scene.hasRobot)
-        info << QString("Pose  x %1 m  y %2 m  θ %3°").arg(scene.robot.x / 1000, 0, 'f', 2)
-                    .arg(scene.robot.y / 1000, 0, 'f', 2).arg(scene.robot.theta * 180 / kPi, 0, 'f', 0);
-    if (scene.hasGhost)
-        info << QString("AMCL  x %1 m  y %2 m  (dashed robot)").arg(scene.ghost.x / 1000, 0, 'f', 2)
-                    .arg(scene.ghost.y / 1000, 0, 'f', 2);
-    if (m_recording.odomAt(m_time, &odom, &battery))
-        info << QString("Odometry  x %1 m  y %2 m  •  battery %3").arg(odom.x / 1000, 0, 'f', 2)
-                    .arg(odom.y / 1000, 0, 'f', 2).arg(battery < 0 ? QString("n/a") : QString("%1 %").arg(battery));
-    info << QString("LiDAR points: %1").arg(scan.size());
-    m_info->setText(m_recording.isLoaded() ? info.join('\n') : "Choose a recording on the left.");
-
-    const QStringList events = m_recording.eventsUntil(m_time);
-    if (events.size() != m_events->count()) {
-        m_events->clear();
-        m_events->addItems(events);
-        m_events->scrollToBottom();
+    QString html = "<table>";
+    html += row("Time", formatTime(m_time));
+    html += row("AMCL estimate", scene.hasGhost ? xyt(scene.ghost) : "–");
+    html += row("Fused pose", scene.hasRobot ? xyt(scene.robot) : "–");
+    if (m_recording.odomAt(m_time, &odom, &battery)) {
+        html += row("Odometry", xyt(odom));
+        html += row("Battery", battery < 0 ? QString("n/a") : QString("%1 %").arg(battery));
     }
+    html += row("LiDAR points", QString::number(scan.size()));
+    html += row("Ball", scene.balls.isEmpty() ? QString("not found yet")
+                                              : QString("found at x %1 m, y %2 m")
+                                                    .arg(scene.balls.last().x() / 1000, 0, 'f', 2)
+                                                    .arg(scene.balls.last().y() / 1000, 0, 'f', 2));
+    html += "</table>";
+    m_info->setText(m_recording.isLoaded() ? html : "Choose a recording on the left.");
 }

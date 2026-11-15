@@ -7,34 +7,28 @@
 
 SensorView::SensorView(QWidget *parent) : QWidget(parent)
 {
-    // Any size works: the image / scan is fitted into the widget when painted.
+    // Any size works: the image is fitted into the widget when painted.
     setMinimumSize(200, 150);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-}
-
-void SensorView::setMode(Mode mode)
-{
-    m_mode = mode;
-    update();
 }
 
 void SensorView::setFrame(const QImage &frame)
 {
     m_frame = frame;
-    if (m_mode == Mode::Camera)
-        update();
-}
-
-void SensorView::setScan(const Scan &scan)
-{
-    m_scan = scan;
-    if (m_mode == Mode::Lidar)
-        update();
+    update();
 }
 
 void SensorView::setNoSignalText(const QString &text)
 {
     m_noSignal = text;
+    update();
+}
+
+void SensorView::setDetection(const QRectF &box)
+{
+    if (box == m_detection)
+        return;
+    m_detection = box;
     update();
 }
 
@@ -48,47 +42,27 @@ void SensorView::paintEvent(QPaintEvent *)
     p.setBrush(QColor("#11161D"));
     p.drawRoundedRect(r, 8, 8);
 
-    if (m_mode == Mode::Camera) {
-        if (m_frame.isNull()) {
-            p.setPen(QColor("#C9D1DB"));
-            p.drawText(r, Qt::AlignCenter, m_noSignal);
-            return;
-        }
-        QSizeF size = QSizeF(m_frame.size()).scaled(r.size() - QSizeF(4, 4), Qt::KeepAspectRatio);
-        const QRectF target(r.center() - QPointF(size.width() / 2, size.height() / 2), size);
-        p.drawImage(target, m_frame);
+    if (m_frame.isNull()) {
+        p.setPen(QColor("#C9D1DB"));
+        p.drawText(r, Qt::AlignCenter, m_noSignal);
         return;
     }
-
-    // Lidar: robot in the centre, 2.5 m range, rings every 0.5 m.
-    const double rangeMm = 2500.0;
-    const QPointF center = r.center();
-    const double radiusPx = std::min(r.width(), r.height()) / 2.0 - 6.0;
-    const double s = radiusPx / rangeMm;
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QColor("#3A4656"), 1));
-    for (double ring = 500.0; ring <= rangeMm; ring += 500.0)
-        p.drawEllipse(center, ring * s, ring * s);
-    p.setPen(QPen(QColor("#9FB3C8"), 2));
-    p.drawEllipse(center, 177.0 * s, 177.0 * s);
-    p.drawLine(center, center + QPointF(0, -177.0 * s));
-
-    p.setPen(Qt::NoPen);
-    for (const ScanPoint &sp : m_scan) {
-        if (sp.distMm > rangeMm)
-            continue;
-        const QPointF local = scanPointLocal(sp); // x forward, y left
-        const QPointF w = center + QPointF(-local.y() * s, -local.x() * s);
-        p.setBrush(sp.distMm < 400 ? c.danger : sp.distMm < 800 ? QColor("#FFB000") : QColor("#5BD27A"));
-        p.drawEllipse(w, 2.5, 2.5);
+    const QSizeF size = QSizeF(m_frame.size()).scaled(r.size() - QSizeF(4, 4), Qt::KeepAspectRatio);
+    const QRectF target(r.center() - QPointF(size.width() / 2, size.height() / 2), size);
+    p.drawImage(target, m_frame);
+    if (!m_detection.isEmpty()) {
+        const QRectF box(target.left() + m_detection.left() * target.width(),
+                         target.top() + m_detection.top() * target.height(),
+                         m_detection.width() * target.width(), m_detection.height() * target.height());
+        p.setPen(QPen(c.ball, 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(box.adjusted(-4, -4, 4, 4));
+        QFont f = font();
+        f.setBold(true);
+        f.setPixelSize(12);
+        p.setFont(f);
+        p.drawText(QRectF(box.left() - 30, box.top() - 22, box.width() + 60, 16), Qt::AlignCenter, "BALL");
     }
-    p.setPen(QColor("#C9D1DB"));
-    QFont f = font();
-    f.setPixelSize(11);
-    p.setFont(f);
-    p.drawText(r.adjusted(8, 4, -8, -4), Qt::AlignTop | Qt::AlignLeft, "LiDAR  (rings 0.5 m)");
-    if (m_scan.isEmpty())
-        p.drawText(r, Qt::AlignCenter, "No LiDAR data");
 }
 
 BatteryWidget::BatteryWidget(QWidget *parent) : QWidget(parent)
