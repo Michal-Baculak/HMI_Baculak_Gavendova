@@ -13,7 +13,6 @@ constexpr double kPointRadiusPx = 12.0;
 constexpr double kHitRadiusPx = 22.0;   // generous for touch
 constexpr double kRobotRadiusMm = 177.0; // Kobuki footprint
 constexpr int kRejectedMs = 2500;
-constexpr double kOverlayStripPx = 48.0;
 constexpr double kBallRadiusMm = 110.0;
 } // namespace
 
@@ -39,6 +38,13 @@ void MapView::setMap(const MapGrid *map)
     m_map = map && map->isLoaded() ? map : nullptr;
     buildUnsafeImage();
     update();
+    emit mapRectChanged();
+}
+
+void MapView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    emit mapRectChanged();
 }
 
 void MapView::setScene(const Scene &scene)
@@ -62,12 +68,6 @@ void MapView::showRejected(const QPointF &world)
 {
     m_rejected = world;
     m_rejectedClock.start();
-    update();
-}
-
-void MapView::setOverlayStrip(bool reserve)
-{
-    m_overlayStrip = reserve;
     update();
 }
 
@@ -100,11 +100,11 @@ QRectF MapView::mapRect() const
     if (!m_map)
         return QRectF();
     const QRectF world = m_map->worldBounds();
-    // The bottom strip stays free for the overlays (battery, messages).
-    const QRectF area = QRectF(rect()).adjusted(8, 8, -8, m_overlayStrip ? -kOverlayStripPx : -8);
+    // Anchored to the top (in line with the side columns), centred horizontally.
+    const QRectF area = QRectF(rect()).adjusted(8, 0, -8, 0);
     const double s = std::min(area.width() / world.width(), area.height() / world.height());
     const QSizeF size(world.width() * s, world.height() * s);
-    return QRectF(area.center() - QPointF(size.width() / 2, size.height() / 2), size);
+    return QRectF(QPointF(area.center().x() - size.width() / 2, area.top()), size);
 }
 
 double MapView::pixelsPerMm() const
@@ -324,22 +324,28 @@ void MapView::drawPoints(QPainter &p)
         const Waypoint &w = m_scene.points[i];
         const QPointF center = (i == m_dragIndex) ? m_dragWidget : toWidget(w.pos);
         const bool done = m_scene.activeIndex >= 0 && i < m_scene.activeIndex;
-        QColor fill = w.operation ? c.operationPoint : c.transitPoint;
+        QColor color = c.routePoint;
         if (done)
-            fill = QColor(fill.red(), fill.green(), fill.blue(), 110);
+            color.setAlpha(110);
         if (i == m_scene.activeIndex) {
-            p.setPen(QPen(fill, 3));
+            p.setPen(QPen(color, 3));
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(center, kPointRadiusPx + 6, kPointRadiusPx + 6);
         }
-        p.setPen(QPen(Qt::white, 2));
-        p.setBrush(fill);
         const QRectF box(center - QPointF(kPointRadiusPx, kPointRadiusPx), QSizeF(2 * kPointRadiusPx, 2 * kPointRadiusPx));
-        if (w.operation)
-            p.drawRoundedRect(box, 3, 3); // operation point: square
-        else
-            p.drawEllipse(box);           // transit point: circle
-        p.setPen(Qt::white);
+        if (w.operation) {
+            // Operation point: full circle with a white number.
+            p.setPen(QPen(color, 2.5));
+            p.setBrush(color);
+            p.drawEllipse(box);
+            p.setPen(Qt::white);
+        } else {
+            // Transit point: hollow circle (white inside) with the number in the point colour.
+            p.setPen(QPen(color, 2.5));
+            p.setBrush(QColor(255, 255, 255, done ? 150 : 255));
+            p.drawEllipse(box.adjusted(1.25, 1.25, -1.25, -1.25));
+            p.setPen(color);
+        }
         p.drawText(box, Qt::AlignCenter, QString::number(i + 1));
     }
 }

@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class BatteryWidget;
 class MapView;
 class SensorView;
 class QComboBox;
@@ -15,6 +16,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class QSlider;
+class QVBoxLayout;
 
 // "Recordings" window: pick a recording and play it back in the map view.
 class ReplayPage : public QWidget
@@ -42,8 +44,16 @@ private:
     QListWidget *m_list;
     MapView *m_mapView;
     SensorView *m_camera;
+    QVBoxLayout *m_largeSlot;   // centre: the map, or the camera after a swap
+    QVBoxLayout *m_smallSlot;   // right column: the camera, or the map after a swap
+    bool m_cameraMain = false;
+    QPushButton *m_viewButton;
     QLabel *m_title;
-    QLabel *m_info;
+    QWidget *m_info;
+    QLabel *m_infoHint;
+    QLabel *m_timeValue;
+    BatteryWidget *m_battery;
+    QLabel *m_ballValue;
     QSlider *m_slider;
     QLabel *m_timeLabel;
     QPushButton *m_playButton;
@@ -51,6 +61,7 @@ private:
 
     void openRecording(const QString &directory);
     void chooseFolder();
+    void swapViews();
     void togglePlay();
     void seek(qint64 t);
     void advance();

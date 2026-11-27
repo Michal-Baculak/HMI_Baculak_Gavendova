@@ -2,16 +2,22 @@
 
 #include "mapview.h"
 #include "sensorview.h"
+#include "theme.h"
 
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QListWidget>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSlider>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -28,6 +34,54 @@ QPushButton *makeButton(const QString &text, QWidget *parent)
     b->setFocusPolicy(Qt::NoFocus);
     return b;
 }
+
+// Round badge with a check mark (successful mission) or a cross (failed mission).
+QIcon outcomeIcon(Recording::Outcome outcome)
+{
+    if (outcome == Recording::Outcome::None)
+        return QIcon();
+    const ThemeColors &c = Theme::instance().colors();
+    const qreal dpr = 2.0;
+    QPixmap pixmap(QSize(20, 20) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Qt::white, 1.5));
+    p.setBrush(outcome == Recording::Outcome::Success ? c.ok : c.danger);
+    p.drawEllipse(QRectF(1, 1, 18, 18));
+    p.setPen(QPen(Qt::white, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (outcome == Recording::Outcome::Success) {
+        p.drawPolyline(QPolygonF{QPointF(5.5, 10.5), QPointF(8.8, 13.6), QPointF(14.5, 6.8)});
+    } else {
+        p.drawLine(QPointF(6.5, 6.5), QPointF(13.5, 13.5));
+        p.drawLine(QPointF(13.5, 6.5), QPointF(6.5, 13.5));
+    }
+    return QIcon(pixmap);
+}
+
+QString outcomeText(Recording::Outcome outcome)
+{
+    switch (outcome) {
+    case Recording::Outcome::Success: return "Mission successful: the ball was found";
+    case Recording::Outcome::Failure: return "Mission failed: the ball was not found";
+    default: return "No mission in this recording";
+    }
+}
+
+// Shows the outcome badge after the recording name instead of before it.
+class BadgeAfterNameDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        option->decorationPosition = QStyleOptionViewItem::Right;
+    }
+};
 } // namespace
 
 ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWidget *parent)
@@ -40,18 +94,42 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     m_list = new QListWidget(this);
     m_list->setMinimumWidth(190);
     m_list->setMaximumWidth(260);
+    m_list->setIconSize(QSize(20, 20));
+    m_list->setItemDelegate(new BadgeAfterNameDelegate(m_list));
     auto *folder = makeButton("\U0001F4C1  Open folder…", this);
     folder->setToolTip("Open a recording folder from another location");
 
     m_mapView = new MapView(this);
     m_camera = new SensorView(this);
     m_camera->setNoSignalText("No camera frame");
-    m_camera->setMinimumWidth(240);
-    m_camera->setMaximumSize(360, 270);
-    m_info = new QLabel(this);
-    m_info->setTextFormat(Qt::RichText);
-    m_info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    m_info->setMinimumWidth(240);
+    m_viewButton = makeButton("\U0001F4F7 Camera view", this);
+    m_viewButton->setToolTip("Swap the large view between the map and the camera");
+    m_viewButton->setMinimumWidth(150);
+
+    // Playback state: time, battery (symbol) and the ball.
+    m_info = new QWidget(this);
+    auto *infoGrid = new QGridLayout(m_info);
+    infoGrid->setContentsMargins(0, 4, 0, 0);
+    infoGrid->setHorizontalSpacing(14);
+    infoGrid->setVerticalSpacing(8);
+    auto addRow = [this, infoGrid](const QString &name, QWidget *value) {
+        auto *label = new QLabel("<b>" + name + "</b>", m_info);
+        const int row = infoGrid->rowCount();
+        infoGrid->addWidget(label, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        infoGrid->addWidget(value, row, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    };
+    m_timeValue = new QLabel(m_info);
+    m_battery = new BatteryWidget(m_info);
+    m_battery->setFixedSize(84, 28); // 70 % of the operator-page symbol
+    m_ballValue = new QLabel(m_info);
+    m_ballValue->setWordWrap(true);
+    addRow("Time", m_timeValue);
+    addRow("Battery", m_battery);
+    addRow("Ball", m_ballValue);
+    infoGrid->setColumnStretch(1, 1);
+    infoGrid->setRowStretch(infoGrid->rowCount(), 1);
+    m_infoHint = new QLabel("Choose a recording on the left.", this);
+    m_infoHint->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 
     m_slider = new QSlider(Qt::Horizontal, this);
     m_slider->setFocusPolicy(Qt::NoFocus);
@@ -71,6 +149,7 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     header->addWidget(back);
     header->addSpacing(12);
     header->addWidget(m_title, 1);
+    header->addWidget(m_viewButton);
 
     auto *left = new QVBoxLayout;
     auto *listTitle = new QLabel("Recordings", this);
@@ -79,13 +158,25 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     left->addWidget(m_list, 1);
     left->addWidget(folder);
 
+    // Small view slot (camera, or the map after a swap) with a fixed 4:3 size.
+    auto *smallView = new QWidget(this);
+    smallView->setFixedSize(300, 225);
+    m_smallSlot = new QVBoxLayout(smallView);
+    m_smallSlot->setContentsMargins(0, 0, 0, 0);
+    m_smallSlot->addWidget(m_camera);
+
     auto *right = new QVBoxLayout;
-    right->addWidget(m_camera);
-    right->addWidget(m_info, 1);
+    right->addWidget(smallView);
+    right->addWidget(m_info);
+    right->addWidget(m_infoHint, 1);
+
+    m_largeSlot = new QVBoxLayout;
+    m_largeSlot->setContentsMargins(0, 0, 0, 0);
+    m_largeSlot->addWidget(m_mapView);
 
     auto *body = new QHBoxLayout;
     body->addLayout(left);
-    body->addWidget(m_mapView, 1);
+    body->addLayout(m_largeSlot, 1);
     body->addLayout(right);
 
     auto *timeline = new QHBoxLayout;
@@ -114,6 +205,7 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
         emit backRequested();
     });
     connect(folder, &QPushButton::clicked, this, &ReplayPage::chooseFolder);
+    connect(m_viewButton, &QPushButton::clicked, this, &ReplayPage::swapViews);
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row >= 0)
             openRecording(m_list->item(row)->data(Qt::UserRole).toString());
@@ -143,6 +235,9 @@ void ReplayPage::refreshList()
             continue;
         auto *item = new QListWidgetItem(info.fileName().replace('_', "  "), m_list);
         item->setData(Qt::UserRole, info.absoluteFilePath());
+        const Recording::Outcome outcome = Recording::outcomeOf(info.absoluteFilePath());
+        item->setIcon(outcomeIcon(outcome));
+        item->setToolTip(outcomeText(outcome));
         if (info.absoluteFilePath() == m_recording.directory())
             m_list->setCurrentItem(item);
     }
@@ -181,6 +276,19 @@ void ReplayPage::openRecording(const QString &directory)
                               formatTime(m_recording.durationMs())));
     m_slider->setRange(0, int(m_recording.durationMs()));
     seek(0);
+}
+
+void ReplayPage::swapViews()
+{
+    // Same switch as on the operator page: the map and the camera trade places.
+    m_cameraMain = !m_cameraMain;
+    QWidget *toLarge = m_cameraMain ? static_cast<QWidget *>(m_camera) : m_mapView;
+    QWidget *toSmall = m_cameraMain ? static_cast<QWidget *>(m_mapView) : m_camera;
+    m_largeSlot->removeWidget(toSmall);
+    m_smallSlot->removeWidget(toLarge);
+    m_largeSlot->addWidget(toLarge);
+    m_smallSlot->addWidget(toSmall);
+    m_viewButton->setText(m_cameraMain ? "\U0001F5FA Map view" : "\U0001F4F7 Camera view");
 }
 
 void ReplayPage::togglePlay()
@@ -232,7 +340,7 @@ void ReplayPage::render()
     scene.hasRobot = m_recording.poseAt(m_time, &scene.robot);
     scene.hasGhost = m_recording.amclAt(m_time, &scene.ghost);
     scene.trail = m_recording.trailUntil(m_time);
-    scene.balls = m_recording.ballsUntil(m_time);
+    scene.balls = m_recording.balls(); // shown for the whole playback of a successful mission
     const Scan scan = m_recording.scanAt(m_time);
     if (scene.hasRobot)
         for (const ScanPoint &p : scan)
@@ -245,31 +353,20 @@ void ReplayPage::render()
         m_camera->setFrame(frame.isEmpty() ? QImage() : QImage(frame));
     }
 
-    // One quantity per row. On the real robot the true position is unknown: the map shows
-    // the fused pose (AMCL + odometry, used for control) and the raw AMCL estimate (dashed).
-    auto row = [](const QString &name, const QString &value) {
-        return QString("<tr><td style='padding:3px 10px 3px 0'><b>%1</b></td><td style='padding:3px 0'>%2</td></tr>")
-            .arg(name, value);
-    };
-    auto xyt = [](const Pose &p) {
-        return QString("x %1 m<br>y %2 m<br>θ %3°").arg(p.x / 1000, 0, 'f', 2).arg(p.y / 1000, 0, 'f', 2)
-            .arg(p.theta * 180 / kPi, 0, 'f', 0);
-    };
+    const bool loaded = m_recording.isLoaded();
+    m_info->setVisible(loaded);
+    m_infoHint->setVisible(!loaded);
+    if (!loaded)
+        return;
     Pose odom;
-    int battery = 0;
-    QString html = "<table>";
-    html += row("Time", formatTime(m_time));
-    html += row("AMCL estimate", scene.hasGhost ? xyt(scene.ghost) : "–");
-    html += row("Fused pose", scene.hasRobot ? xyt(scene.robot) : "–");
-    if (m_recording.odomAt(m_time, &odom, &battery)) {
-        html += row("Odometry", xyt(odom));
-        html += row("Battery", battery < 0 ? QString("n/a") : QString("%1 %").arg(battery));
-    }
-    html += row("LiDAR points", QString::number(scan.size()));
-    html += row("Ball", scene.balls.isEmpty() ? QString("not found yet")
-                                              : QString("found at x %1 m, y %2 m")
-                                                    .arg(scene.balls.last().x() / 1000, 0, 'f', 2)
-                                                    .arg(scene.balls.last().y() / 1000, 0, 'f', 2));
-    html += "</table>";
-    m_info->setText(m_recording.isLoaded() ? html : "Choose a recording on the left.");
+    int battery = -1;
+    const bool hasBattery = m_recording.odomAt(m_time, &odom, &battery) && battery >= 0;
+    m_timeValue->setText(formatTime(m_time));
+    m_battery->setLevel(hasBattery ? battery : 0, hasBattery, false);
+    m_ballValue->setText(scene.balls.isEmpty()
+                             ? QString("not found")
+                             : QString("found at %1\nx %2 m, y %3 m")
+                                   .arg(formatTime(m_recording.ballFoundMs()))
+                                   .arg(scene.balls.last().x() / 1000, 0, 'f', 2)
+                                   .arg(scene.balls.last().y() / 1000, 0, 'f', 2));
 }

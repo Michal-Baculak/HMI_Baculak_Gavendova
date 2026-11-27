@@ -33,6 +33,8 @@ class BatteryWidget : public QWidget
 public:
     explicit BatteryWidget(QWidget *parent = nullptr);
     void setLevel(int percent, bool known, bool charging);
+    // Draw the symbol and text against the right edge instead of the left one.
+    void setAlignRight(bool right) { m_alignRight = right; update(); }
 
     QSize sizeHint() const override { return QSize(120, 40); }
 
@@ -43,6 +45,7 @@ private:
     int m_percent = 0;
     bool m_known = false;
     bool m_charging = false;
+    bool m_alignRight = false;
 };
 
 #endif // SENSORVIEW_H

@@ -28,7 +28,7 @@
 5. **Object search** – during a mission the camera is searched for the ball (see below). When it is
    found, a beep sounds, the ball is drawn on the map as a full red circle, a photo is saved to
    `photos/` and the mission card shows *BALL FOUND*. A mission is **successful** when the ball was
-   found: at its end confetti is shown, otherwise a *YOU FAILED* screen (tap to close either).
+   found: at its end confetti is shown, otherwise a *MISSION FAILED* screen (tap to close either).
 6. **Views** – *Camera view* / *Map view* swaps the large view and the small view in the right column.
 7. **Safety** – the red **STOP** button (or Space / Esc) stops the robot at once and latches until
    *RELEASE STOP*. A pressed bumper triggers it too. The robot stops in front of obstacles on the
@@ -94,6 +94,6 @@ real robot will use the Kobuki's 3 IR dock sensors; this is tested on the real r
 | `robot` | Qt wrapper of libRobot: odometry, velocity command watchdog, camera frames, detector |
 | `mapview`, `sensorview` | map drawing and editing, camera panel with detection mark, battery |
 | `balldetector` | ball detection in the camera image (OpenCV) |
-| `outcomeoverlay` | mission outcome animation (confetti / YOU FAILED) |
+| `outcomeoverlay` | mission outcome animation (confetti / MISSION FAILED) |
 | `recording`, `replaypage` | recorder and playback window |
 | `mainwindow`, `theme` | pages, control loop (20 Hz), alarms, colour modes |

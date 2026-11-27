@@ -10,7 +10,7 @@
 class QPainter;
 
 // Full-area animation shown when a mission ends: confetti for a successful mission
-// (ball found), a dark "YOU FAILED" screen otherwise. A tap closes it early.
+// (ball found), a dark "MISSION FAILED" screen otherwise. A tap closes it early.
 class OutcomeOverlay : public QWidget
 {
     Q_OBJECT

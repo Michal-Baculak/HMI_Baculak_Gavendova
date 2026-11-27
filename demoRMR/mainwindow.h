@@ -52,7 +52,7 @@ private:
 
     MapView *m_mapView = nullptr;
     SensorView *m_sensorView = nullptr;
-    BatteryWidget *m_battery = nullptr;
+    BatteryWidget *m_battery = nullptr;  // in the top panel
     QLabel *m_banner = nullptr;
     QLabel *m_toast = nullptr;
     QTimer m_toastTimer;
@@ -60,6 +60,12 @@ private:
     OutcomeOverlay *m_outcome = nullptr;
     QGridLayout *m_mainArea = nullptr;   // large view (map or camera) with overlays
     QVBoxLayout *m_sideSlot = nullptr;   // small view in the right column
+    QVBoxLayout *m_leftLayout = nullptr;  // left column (mission, STOP), bottom aligned with the map
+    QVBoxLayout *m_rightLayout = nullptr; // right column (camera, route editor), bottom aligned too
+    // Shown only while connected
+    QFrame *m_missionCard = nullptr;
+    QWidget *m_routeEditor = nullptr;
+    QFrame *m_missionSeparator = nullptr;
     bool m_cameraMain = false;
 
     QButtonGroup *m_tools = nullptr;
@@ -68,15 +74,9 @@ private:
     QLineEdit *m_ipEdit = nullptr;
     QPushButton *m_connectButton = nullptr;
     QLabel *m_connectionLabel = nullptr;
-    QTimer m_alarmBlink;
-    bool m_alarmBlinkOn = false;
-    QLabel *m_localizationLabel = nullptr;
-    QLabel *m_poseLabel = nullptr;
-    QLabel *m_mapLabel = nullptr;
     QPushButton *m_changeMapButton = nullptr;
     QPushButton *m_stopButton = nullptr;
     QPushButton *m_themeButton = nullptr;
-    QPushButton *m_recordButton = nullptr;
     QPushButton *m_recordingsButton = nullptr;
     QLabel *m_missionLabel = nullptr;
     QProgressBar *m_progress = nullptr;
@@ -102,8 +102,7 @@ private:
     MissionController m_mission;
     bool m_missionIsDocking = false;
     bool m_atDock = false;   // the last finished run was a successful return to dock
-    Recorder m_recorder;
-    bool m_autoRecording = false;
+    Recorder m_recorder;      // records every mission, from its start to its end
 
     // ---- live data
     bool m_connected = false;
@@ -158,7 +157,11 @@ private:
     QWidget *buildRightColumn();
     QWidget *buildTopPanel();
     QWidget *buildConnectionBox();
+    QWidget *buildRouteEditor(QWidget *parent);
     void swapViews();
+    int mapBottomGap() const;
+    void alignSideColumns();
+    void fitWindowToMap();
 
     // ---- map and mission editing
     void clearTool();
@@ -173,7 +176,7 @@ private:
     void clearMission();
 
     // ---- robot
-    void toggleConnection();
+    void connectToRobot();
     void onRobotData(const RobotSample &sample);
     void onAmclPose(const Pose &pose);
     void onLidar(const LaserMeasurement &measurement);
@@ -200,8 +203,7 @@ private:
     void engageSafetyStop(const QString &reason);
     void releaseSafetyStop();
     void setManual(double forward, double rotation);
-    void toggleRecording();
-    void startRecording(bool automatic);
+    void startRecording();
     void stopRecording();
     void logEvent(const QString &text);
 

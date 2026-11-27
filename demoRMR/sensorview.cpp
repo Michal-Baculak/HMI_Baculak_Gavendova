@@ -2,7 +2,9 @@
 
 #include "theme.h"
 
+#include <QFontMetricsF>
 #include <QPainter>
+#include <algorithm>
 #include <cmath>
 
 SensorView::SensorView(QWidget *parent) : QWidget(parent)
@@ -86,6 +88,19 @@ void BatteryWidget::paintEvent(QPaintEvent *)
     const ThemeColors &c = Theme::instance().colors();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    // Drawn for a 40 px high widget and scaled, so a smaller fixed size gives a smaller symbol.
+    const qreal scale = height() / 40.0;
+    p.scale(scale, scale);
+    const qreal w = width() / scale;
+    QFont f = font();
+    f.setBold(true);
+    f.setPixelSize(15);
+    QString text = "--";
+    if (m_known)
+        text = QString("%1 %").arg(m_percent) + (m_charging ? QString(" ⚡") : QString());
+    // Symbol + text are 64 px + text wide; right-aligned they end at the right edge.
+    if (m_alignRight)
+        p.translate(std::max(0.0, w - 64 - QFontMetricsF(f).horizontalAdvance(text) - 2), 0);
     const QColor level = !m_known ? c.muted : m_percent <= 10 ? c.danger : m_percent <= 25 ? c.warning : c.ok;
     const QRectF body(2, 6, 54, 28);
     p.setPen(QPen(level, 2.5));
@@ -98,13 +113,7 @@ void BatteryWidget::paintEvent(QPaintEvent *)
         p.drawRoundedRect(QRectF(body.left() + 3, body.top() + 3, (body.width() - 6) * m_percent / 100.0,
                                  body.height() - 6), 2, 2);
     }
-    QFont f = font();
-    f.setBold(true);
-    f.setPixelSize(15);
     p.setFont(f);
     p.setPen(c.text);
-    QString text = "--";
-    if (m_known)
-        text = QString("%1 %").arg(m_percent) + (m_charging ? QString(" ⚡") : QString());
-    p.drawText(QRectF(64, 0, width() - 64, height()), Qt::AlignVCenter | Qt::AlignLeft, text);
+    p.drawText(QRectF(64, 0, w, 40), Qt::AlignVCenter | Qt::AlignLeft, text);
 }

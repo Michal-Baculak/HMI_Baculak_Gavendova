@@ -13,7 +13,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QIcon>
 #include <QPainter>
+#include <QPixmap>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -82,6 +84,47 @@ QLabel *makeTitle(const QString &text, QWidget *parent)
     auto *l = new QLabel(text, parent);
     l->setProperty("role", "title");
     return l;
+}
+
+// Round icon of a route editor tool. Transit / Operation look like the points on the map:
+// a ring and a full circle in the primary colour.
+QIcon toolIcon(MapView::Tool tool)
+{
+    const ThemeColors &c = Theme::instance().colors();
+    QColor fill = c.primary;
+    QString glyph = "+";
+    bool ring = false;
+    switch (tool) {
+    case MapView::Tool::AddTransit: ring = true; break;
+    case MapView::Tool::AddOperation: break;
+    case MapView::Tool::Move: fill = c.muted; glyph = "✥"; break;
+    case MapView::Tool::Remove: fill = c.danger; glyph = "−"; break;
+    case MapView::Tool::SetPose: fill = c.text; glyph = "⌖"; break;
+    case MapView::Tool::SetDock: fill = c.ok; glyph = "⌂"; break;
+    default: return QIcon();
+    }
+    const qreal dpr = 2.0;
+    QPixmap pixmap(QSize(20, 20) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (ring) {
+        p.setPen(QPen(fill, 2.2));
+        p.setBrush(Qt::white);
+        p.drawEllipse(QRectF(1.6, 1.6, 16.8, 16.8));
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawEllipse(QRectF(0.5, 0.5, 19, 19));
+    }
+    QFont f;
+    f.setBold(true);
+    f.setPixelSize(13);
+    p.setFont(f);
+    p.setPen(ring ? fill : QColor(Qt::white));
+    p.drawText(QRectF(0, 0, 20, 20), Qt::AlignCenter, glyph);
+    return QIcon(pixmap);
 }
 
 // libRobot talks to the robot with inet_addr(), so only dotted IPv4 is accepted.
@@ -157,13 +200,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
     m_toastTimer.setSingleShot(true);
     connect(&m_toastTimer, &QTimer::timeout, m_toast, &QLabel::hide);
-    // The "not connected" box blinks its border so it cannot be overlooked.
-    m_alarmBlink.setInterval(500);
-    connect(&m_alarmBlink, &QTimer::timeout, this, [this] {
-        m_alarmBlinkOn = !m_alarmBlinkOn;
-        Theme::setProperty(m_connectionBox, "blink", m_alarmBlinkOn);
-    });
-    m_alarmBlink.start();
 
     m_controlTimer.setInterval(kControlPeriodMs);
     connect(&m_controlTimer, &QTimer::timeout, this, &MainWindow::controlTick);
@@ -215,25 +251,39 @@ void MainWindow::buildSelectPage()
     m_selectError->setAlignment(Qt::AlignCenter);
     m_selectError->setWordWrap(true);
 
-    auto *layout = new QVBoxLayout(m_selectPage);
-    layout->addStretch(2);
-    layout->addWidget(hero);
-    layout->addWidget(hint);
-    layout->addSpacing(28);
-    layout->addWidget(browse, 0, Qt::AlignHCenter);
-    layout->addSpacing(12);
-    if (!maps.isEmpty())
-        layout->addWidget(new QLabel("Bundled maps:", m_selectPage), 0, Qt::AlignHCenter);
-    layout->addLayout(quick);
-    layout->addWidget(m_selectError);
-    layout->addStretch(3);
+    // Content block, centred both ways on the whole page.
+    auto *content = new QVBoxLayout;
+    content->addStretch(1);
+    content->addWidget(hero);
+    content->addWidget(hint);
+    content->addSpacing(28);
+    content->addWidget(browse, 0, Qt::AlignHCenter);
+    if (!maps.isEmpty()) {
+        content->addSpacing(20);
+        content->addWidget(new QLabel("Bundled maps:", m_selectPage), 0, Qt::AlignHCenter);
+        content->addLayout(quick);
+    }
+    content->addWidget(m_selectError);
+    content->addStretch(1);
+
+    // Colour mode switch in the bottom-left corner, as on the operator page. It shares the
+    // grid cell with the content, so it does not push the centred block off centre.
+    auto *theme = makeButton("PINK / BLUE", "Switch the colour design", m_selectPage);
+    theme->setMinimumHeight(40);
+    theme->setFixedWidth(180); // same width as the operator page's left column
+    connect(theme, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
+
+    auto *layout = new QGridLayout(m_selectPage);
+    layout->setContentsMargins(10, 8, 10, 10); // same margins as the operator page
+    layout->addLayout(content, 0, 0);
+    layout->addWidget(theme, 0, 0, Qt::AlignLeft | Qt::AlignBottom);
     m_pages->addWidget(m_selectPage);
 }
 
 QWidget *MainWindow::buildConnectionBox()
 {
-    // Disconnected: a large red, blinking box with the IP field. Connected: a small
-    // status line with a Disconnect button (the IP cannot be edited then).
+    // Disconnected: a large red box with the IP field and Connect. Connected: a small
+    // status line only (the connection lasts until the application closes).
     m_connectionBox = new QFrame(this);
     m_connectionBox->setProperty("role", "conn");
     auto *layout = new QHBoxLayout(m_connectionBox);
@@ -244,8 +294,7 @@ QWidget *MainWindow::buildConnectionBox()
     m_ipEdit->setPlaceholderText("IP address");
     m_ipEdit->setFixedWidth(140);
     m_connectButton = makeButton("Connect", "Connect to the robot / simulator", m_connectionBox);
-    m_connectButton->setProperty("role", "primary");
-    connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
+    connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::connectToRobot);
     layout->addWidget(m_connectionLabel);
     layout->addWidget(m_ipEdit);
     layout->addWidget(m_connectButton);
@@ -254,83 +303,36 @@ QWidget *MainWindow::buildConnectionBox()
 
 QWidget *MainWindow::buildTopPanel()
 {
+    // One row: connection (left), mission control (middle), battery (right).
     auto *panel = new QFrame(this);
     panel->setProperty("role", "toppanel");
-    auto *grid = new QGridLayout(panel);
-    grid->setContentsMargins(8, 6, 8, 6);
-    grid->setHorizontalSpacing(10);
-    grid->setVerticalSpacing(6);
-    auto separator = [panel] {
-        auto *line = new QFrame(panel);
-        line->setProperty("role", "vsep");
-        return line;
-    };
+    auto *row = new QHBoxLayout(panel);
+    row->setContentsMargins(8, 6, 8, 6);
+    row->setSpacing(8);
+    m_missionSeparator = new QFrame(panel);
+    m_missionSeparator->setProperty("role", "vsep");
 
-    // Row 1: mission control, route files, view switch.
-    auto *missionRow = new QHBoxLayout;
-    m_startButton = makeButton("▶ Start", "Start the mission from the robot's position", panel);
+    m_startButton = makeButton("▶ Start mission", "Start the mission from the robot's position", panel);
     m_startButton->setProperty("role", "primary");
     m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", panel);
     m_abortButton = makeButton("■ Abort", "Abort the mission, the robot stops", panel);
     m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", panel);
-    m_saveButton = makeButton("Save", "Save the route to a file", panel);
-    m_loadButton = makeButton("Load", "Load a route from a file", panel);
-    m_clearButton = makeButton("Clear", "Remove all points", panel);
-    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", panel);
-    m_viewButton->setMinimumWidth(150);
-    for (QPushButton *b : {m_startButton, m_pauseButton, m_abortButton, m_dockButton})
-        missionRow->addWidget(b);
-    missionRow->addWidget(separator());
-    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
-        missionRow->addWidget(b);
-    missionRow->addStretch(1);
-    missionRow->addWidget(m_viewButton);
     connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
     connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
     connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
     connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
-    connect(m_saveButton, &QPushButton::clicked, this, &MainWindow::saveMissionFile);
-    connect(m_loadButton, &QPushButton::clicked, this, &MainWindow::loadMissionFile);
-    connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
-    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
+    m_battery = new BatteryWidget(panel);
+    m_battery->setAlignRight(true); // as far right in the top bar as possible
 
-    // Row 2: map editing tools.
-    auto *toolRow = new QHBoxLayout;
-    struct ToolDef { MapView::Tool tool; const char *text; const char *tip; };
-    const ToolDef tools[] = {
-        {MapView::Tool::AddTransit, "+ Transit", "Add a transit point: tap the map. Tapping on a route leg inserts the point there."},
-        {MapView::Tool::AddOperation, "+ Operation", "Add an operation point: the robot turns a full circle there."},
-        {MapView::Tool::Remove, "− Remove", "Remove a point or the dock: tap it."},
-        {MapView::Tool::Move, "✥ Move", "Move a point: drag it."},
-        {MapView::Tool::SetPose, "⌖ Set pose", "Tell AMCL where the robot is: press at the robot, drag towards its heading."},
-        {MapView::Tool::SetDock, "⌂ Set dock", "Place the docking station: press at the dock, drag towards the docking heading."},
-    };
-    m_tools = new QButtonGroup(this);
-    m_tools->setExclusive(false);
-    for (const ToolDef &t : tools) {
-        auto *b = makeButton(t.text, t.tip, panel);
-        b->setCheckable(true);
-        b->setProperty("role", "tool");
-        m_tools->addButton(b, int(t.tool));
-        if (t.tool == MapView::Tool::SetPose)
-            toolRow->addWidget(separator());
-        toolRow->addWidget(b);
-    }
-    toolRow->addStretch(1);
-    // Exclusive group that also allows "no tool": clicking the active tool turns it off.
-    connect(m_tools, &QButtonGroup::idClicked, this, [this](int id) {
-        const bool on = m_tools->button(id)->isChecked();
-        for (QAbstractButton *b : m_tools->buttons())
-            if (b != m_tools->button(id))
-                b->setChecked(false);
-        m_mapView->setTool(on ? MapView::Tool(id) : MapView::Tool::None);
-    });
-
-    grid->addWidget(buildConnectionBox(), 0, 0, 2, 1, Qt::AlignVCenter);
-    grid->addWidget(separator(), 0, 1, 2, 1);
-    grid->addLayout(missionRow, 0, 2);
-    grid->addLayout(toolRow, 1, 2);
-    grid->setColumnStretch(2, 1);
+    row->addWidget(buildConnectionBox(), 0, Qt::AlignVCenter);
+    row->addStretch(1);
+    row->addWidget(m_startButton);
+    row->addWidget(m_pauseButton);
+    row->addWidget(m_abortButton);
+    row->addWidget(m_missionSeparator);
+    row->addWidget(m_dockButton);
+    row->addStretch(1);
+    row->addWidget(m_battery, 0, Qt::AlignVCenter);
     return panel;
 }
 
@@ -339,7 +341,8 @@ QWidget *MainWindow::buildLeftColumn()
     auto *column = new QWidget(this);
     column->setFixedWidth(180);
     auto *layout = new QVBoxLayout(column);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignSideColumns()
+    m_leftLayout = layout;
 
     auto *card = makeCard(column);
     auto *c = new QVBoxLayout(card);
@@ -355,25 +358,18 @@ QWidget *MainWindow::buildLeftColumn()
     m_ballLabel->setProperty("role", "ball");
     m_ballLabel->setWordWrap(true);
     c->addWidget(m_ballLabel);
-    c->addSpacing(6);
-    c->addWidget(makeTitle("ROBOT", card));
-    m_localizationLabel = new QLabel(card);
-    m_localizationLabel->setWordWrap(true);
-    m_poseLabel = new QLabel(card);
-    c->addWidget(m_localizationLabel);
-    c->addWidget(m_poseLabel);
-    c->addSpacing(6);
-    m_mapLabel = new QLabel(card);
-    m_mapLabel->setProperty("role", "muted");
-    m_mapLabel->setWordWrap(true);
-    m_changeMapButton = makeButton("Change map", "Select another map, only while disconnected", card);
+    m_missionCard = card;
+    layout->addWidget(card);
+
+    // Changing the map is possible only before connecting (the map is sent to AMCL then),
+    // so the button is shown only while disconnected, when the mission block is hidden.
+    m_changeMapButton = makeButton("Change map", "Select another map", column);
+    m_changeMapButton->setMinimumHeight(40);
     connect(m_changeMapButton, &QPushButton::clicked, this, [this] {
         m_selectError->clear();
         m_pages->setCurrentWidget(m_selectPage);
     });
-    c->addWidget(m_mapLabel);
-    c->addWidget(m_changeMapButton);
-    layout->addWidget(card);
+    layout->addWidget(m_changeMapButton);
     layout->addStretch(1);
 
     // Bottom-left button stack from the design drawing.
@@ -387,9 +383,6 @@ QWidget *MainWindow::buildLeftColumn()
     });
     m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
     connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
-    m_recordButton = makeButton("●  RECORD", "Start / stop recording of odometry, AMCL, LiDAR and camera", column);
-    m_recordButton->setProperty("role", "record");
-    connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
     m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
     connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
         if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
@@ -399,7 +392,7 @@ QWidget *MainWindow::buildLeftColumn()
         m_replayPage->refreshList();
         m_pages->setCurrentWidget(m_replayPage);
     });
-    for (QPushButton *b : {m_themeButton, m_recordButton, m_recordingsButton, m_stopButton}) {
+    for (QPushButton *b : {m_themeButton, m_recordingsButton, m_stopButton}) {
         b->setMinimumHeight(b == m_stopButton ? 64 : 40);
         layout->addWidget(b);
     }
@@ -409,18 +402,34 @@ QWidget *MainWindow::buildLeftColumn()
 QWidget *MainWindow::buildRightColumn()
 {
     auto *column = new QWidget(this);
-    column->setFixedWidth(270);
+    column->setFixedWidth(300); // wide enough for "Operation 1" / "Operation 2"
     auto *layout = new QVBoxLayout(column);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignSideColumns()
+    layout->setSpacing(10);
+    m_rightLayout = layout;
+
+    // View switch above the small view; its top is in line with the map.
+    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", column);
+    m_viewButton->setMinimumWidth(150);
+    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
+    layout->addWidget(m_viewButton, 0, Qt::AlignRight);
 
     // Small view: the camera, or the map after the views were swapped.
     m_sensorView = new SensorView(column);
     auto *slot = new QWidget(column);
-    slot->setFixedHeight(210);
+    // 210 px normally; it may shrink when the route editor would otherwise not end in line
+    // with the bottom of the map.
+    slot->setMinimumHeight(140);
+    slot->setMaximumHeight(210);
     m_sideSlot = new QVBoxLayout(slot);
     m_sideSlot->setContentsMargins(0, 0, 0, 0);
     m_sideSlot->addWidget(m_sensorView);
     layout->addWidget(slot);
+
+    // The route editor sits at the bottom, in line with the bottom of the map and STOP.
+    layout->addStretch(1);
+    m_routeEditor = buildRouteEditor(column);
+    layout->addWidget(m_routeEditor);
 
 #ifdef HMI_DEV_MODE
     // Manual drive (development mode only): hold a button, or the arrow keys / WASD.
@@ -445,8 +454,93 @@ QWidget *MainWindow::buildRightColumn()
     }
     layout->addWidget(drive);
 #endif
-    layout->addStretch(1);
     return column;
+}
+
+QWidget *MainWindow::buildRouteEditor(QWidget *parent)
+{
+    // Map editing tools (points, robot pose and dock) and the route file buttons.
+    auto *card = makeCard(parent);
+    auto *grid = new QGridLayout(card);
+    grid->setContentsMargins(10, 10, 10, 10);
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(6);
+    auto section = [card](const QString &text) {
+        auto *l = new QLabel(text, card);
+        l->setProperty("role", "section");
+        return l;
+    };
+
+    struct ToolDef { MapView::Tool tool; const char *text; const char *tip; };
+    const ToolDef tools[] = {
+        {MapView::Tool::AddTransit, "Transit", "Add a transit point: tap the map. Tapping on a route leg inserts the point there."},
+        {MapView::Tool::AddOperation, "Operation 1", "Add an operation point: the robot turns a full circle there."},
+        {MapView::Tool::Move, "Move", "Move a point: drag it."},
+        {MapView::Tool::Remove, "Remove", "Remove a point or the dock: tap it."},
+        {MapView::Tool::SetPose, "Set pose", "Tell AMCL where the robot is: press at the robot, drag towards its heading."},
+        {MapView::Tool::SetDock, "Set dock", "Place the docking station: press at the dock, drag towards the docking heading."},
+    };
+    m_tools = new QButtonGroup(this);
+    m_tools->setExclusive(false);
+    QList<QPushButton *> toolButtons;
+    for (const ToolDef &t : tools) {
+        auto *b = makeButton(t.text, t.tip, card);
+        b->setCheckable(true);
+        b->setProperty("role", "tool");
+        b->setIconSize(QSize(20, 20));
+        m_tools->addButton(b, int(t.tool));
+        toolButtons << b;
+    }
+    // Exclusive group that also allows "no tool": clicking the active tool turns it off.
+    connect(m_tools, &QButtonGroup::idClicked, this, [this](int id) {
+        const bool on = m_tools->button(id)->isChecked();
+        for (QAbstractButton *b : m_tools->buttons())
+            if (b != m_tools->button(id))
+                b->setChecked(false);
+        m_mapView->setTool(on ? MapView::Tool(id) : MapView::Tool::None);
+    });
+    // Second operation type: placeholder, no action is assigned to it yet.
+    auto *operation2 = makeButton("Operation 2", "Second operation type (not assigned yet)", card);
+    operation2->setProperty("role", "tool");
+    operation2->setIconSize(QSize(20, 20));
+
+    // The icons use the theme colours, so they are redrawn when the colour mode changes.
+    auto updateIcons = [this, operation2] {
+        for (QAbstractButton *b : m_tools->buttons())
+            b->setIcon(toolIcon(MapView::Tool(m_tools->id(b))));
+        operation2->setIcon(toolIcon(MapView::Tool::AddOperation));
+    };
+    updateIcons();
+    connect(&Theme::instance(), &Theme::changed, this, updateIcons);
+
+    m_saveButton = makeButton("Save", "Save the route to a file", card);
+    m_loadButton = makeButton("Load", "Load a route from a file", card);
+    m_clearButton = makeButton("Clear", "Remove all points", card);
+    connect(m_saveButton, &QPushButton::clicked, this, &MainWindow::saveMissionFile);
+    connect(m_loadButton, &QPushButton::clicked, this, &MainWindow::loadMissionFile);
+    connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
+    auto *files = new QHBoxLayout;
+    files->setSpacing(8);
+    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
+        files->addWidget(b);
+
+    // Four equal columns, every button spans two of them. Transit sits alone on its row,
+    // above Operation 1 and aligned with its left edge.
+    for (int col = 0; col < 4; ++col)
+        grid->setColumnStretch(col, 1);
+    grid->addWidget(makeTitle("ROUTE EDITOR", card), 0, 0, 1, 4);
+    grid->addWidget(section("POINTS"), 1, 0, 1, 4);
+    grid->addWidget(toolButtons[0], 2, 0, 1, 2); // Transit
+    grid->addWidget(toolButtons[1], 3, 0, 1, 2); // Operation 1
+    grid->addWidget(operation2, 3, 2, 1, 2);     // Operation 2
+    grid->addWidget(toolButtons[2], 4, 0, 1, 2); // Move
+    grid->addWidget(toolButtons[3], 4, 2, 1, 2); // Remove
+    grid->addWidget(section("ROBOT & DOCK"), 5, 0, 1, 4);
+    grid->addWidget(toolButtons[4], 6, 0, 1, 2);
+    grid->addWidget(toolButtons[5], 6, 2, 1, 2);
+    grid->addWidget(section("ROUTE FILE"), 7, 0, 1, 4);
+    grid->addLayout(files, 8, 0, 1, 4);
+    return card;
 }
 
 void MainWindow::swapViews()
@@ -459,11 +553,52 @@ void MainWindow::swapViews()
     m_sideSlot->removeWidget(large);
     m_mainArea->addWidget(large, 0, 0, 3, 3);
     m_sideSlot->addWidget(small);
-    m_mapView->setOverlayStrip(!m_cameraMain);
     for (QWidget *overlay : {static_cast<QWidget *>(m_banner), static_cast<QWidget *>(m_toast),
-                             static_cast<QWidget *>(m_battery), static_cast<QWidget *>(m_outcome)})
+                             static_cast<QWidget *>(m_outcome)})
         overlay->raise();
     m_viewButton->setText(m_cameraMain ? "\U0001F5FA Map view" : "\U0001F4F7 Camera view");
+    alignSideColumns();
+}
+
+int MainWindow::mapBottomGap() const
+{
+    // Free space under the map in the large view (the map keeps its aspect ratio and is
+    // anchored to the top). The camera fills the whole large view, so there is none then.
+    if (m_cameraMain)
+        return 0;
+    const QRectF r = m_mapView->mapRect();
+    return r.isEmpty() ? 0 : std::max(0, m_mapView->height() - qRound(r.bottom()));
+}
+
+void MainWindow::alignSideColumns()
+{
+    // Both side columns get the free space under the map as a bottom margin, so STOP
+    // (left) and the route editor (right) end where the map ends.
+    if (!m_leftLayout || !m_rightLayout)
+        return; // still being built
+    const int gap = mapBottomGap();
+    for (QVBoxLayout *layout : {m_leftLayout, m_rightLayout}) {
+        // A margin counts towards the column's minimum height, so it is capped by the room
+        // the column really has; otherwise it could make the window grow, which would make
+        // the gap (and the margin) grow again.
+        const int current = layout->contentsMargins().bottom();
+        const int content = layout->minimumSize().height() - current;
+        const int room = std::max(0, layout->parentWidget()->height() - content);
+        const QMargins margins(0, 0, 0, std::min(gap, room));
+        if (layout->contentsMargins() != margins)
+            layout->setContentsMargins(margins);
+    }
+}
+
+void MainWindow::fitWindowToMap()
+{
+    // A freshly loaded map is usually limited by the window width, which leaves free space
+    // under it: the window gets shorter by that much (not when maximized / full screen).
+    if (isMaximized() || isFullScreen() || m_pages->currentWidget() != m_operatorPage)
+        return;
+    const int gap = mapBottomGap();
+    if (gap > 0)
+        resize(width(), height() - gap);
 }
 
 void MainWindow::buildOperatorPage()
@@ -475,6 +610,7 @@ void MainWindow::buildOperatorPage()
     connect(m_mapView, &MapView::removeRequested, this, &MainWindow::removePoint);
     connect(m_mapView, &MapView::moveRequested, this, &MainWindow::movePoint);
     connect(m_mapView, &MapView::dockRemoveRequested, this, &MainWindow::removeDock);
+    connect(m_mapView, &MapView::mapRectChanged, this, &MainWindow::alignSideColumns);
     // Set pose / Set dock are one-shot tools.
     connect(m_mapView, &MapView::poseRequested, this, [this](const Pose &pose) {
         clearTool();
@@ -486,7 +622,7 @@ void MainWindow::buildOperatorPage()
     });
 
     // Overlays drawn over the large view: alarm banner (top), feedback (bottom),
-    // battery (bottom-right) and the mission outcome animation (everything).
+    // and the mission outcome animation (everything).
     m_banner = new QLabel(m_operatorPage);
     m_banner->setProperty("role", "banner");
     m_banner->setWordWrap(true);
@@ -495,14 +631,12 @@ void MainWindow::buildOperatorPage()
     m_toast->setProperty("role", "toast");
     m_toast->setWordWrap(true);
     m_toast->hide();
-    m_battery = new BatteryWidget(m_operatorPage);
     m_outcome = new OutcomeOverlay(m_operatorPage);
 
     m_mainArea = new QGridLayout;
     m_mainArea->addWidget(m_mapView, 0, 0, 3, 3);
     m_mainArea->addWidget(m_banner, 0, 0, 1, 3, Qt::AlignTop);
     m_mainArea->addWidget(m_toast, 2, 1, Qt::AlignBottom | Qt::AlignHCenter);
-    m_mainArea->addWidget(m_battery, 2, 2, Qt::AlignBottom | Qt::AlignRight);
     m_mainArea->addWidget(m_outcome, 0, 0, 3, 3);
     m_mainArea->setRowStretch(1, 1);
     m_mainArea->setColumnStretch(1, 1);
@@ -552,14 +686,11 @@ bool MainWindow::loadMap(const QString &path)
         m_trail.clear();
     }
     m_mapView->setMap(&m_map);
-    m_mapLabel->setText(QString("Map: %1\n%2 × %3 m, cell %4 cm")
-                            .arg(QFileInfo(path).fileName())
-                            .arg(m_map.worldBounds().width() / 1000.0, 0, 'f', 1)
-                            .arg(m_map.worldBounds().height() / 1000.0, 0, 'f', 1)
-                            .arg(m_map.cellMm() / 10.0, 0, 'f', 0));
     QSettings().setValue("map/last", path);
     updateRoute();
     m_pages->setCurrentWidget(m_operatorPage);
+    // After the layout has placed the map (next event loop pass), drop the free space under it.
+    QTimer::singleShot(0, this, &MainWindow::fitWindowToMap);
     return true;
 }
 
@@ -713,28 +844,10 @@ void MainWindow::clearMission()
 
 // ============================================================ robot
 
-void MainWindow::toggleConnection()
+void MainWindow::connectToRobot()
 {
-    if (m_connected) {
-        if (m_mission.isActive()
-            && QMessageBox::question(this, "Disconnect", "A mission is running. Abort it and disconnect?")
-                   != QMessageBox::Yes)
-            return;
-        m_mission.abort("robot disconnected");
-        setManual(0.0, 0.0);
-        m_robot.disconnectRobot();
-        m_connected = false;
-        m_hasSample = m_hasAmcl = m_hasPose = m_localized = false;
-        m_scan.clear();
-        m_trail.clear();
-        m_sensorView->setFrame(QImage());
-        m_sensorView->setDetection(QRectF());
-        m_lastFrame = QImage();
-        m_obstacles.clear();
-        logEvent("Disconnected");
-        updateRoute();
+    if (m_connected)
         return;
-    }
     const QString ip = m_ipEdit->text().trimmed();
     if (!isValidIpv4(ip)) {
         showToast("\"" + ip + "\" is not a valid IP address.", true);
@@ -876,7 +989,7 @@ void MainWindow::setLocalization(const Pose &pose)
     if (!m_hasDock && !m_dockRemoved)
         setDock(pose); // the robot usually starts on its docking station
     logEvent(QString("Operator set pose x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
-    showToast("Pose sent to AMCL. Wait until the status shows \"Localized\".");
+    showToast("Pose sent to AMCL.");
 }
 
 void MainWindow::setDock(const Pose &pose)
@@ -902,7 +1015,7 @@ void MainWindow::removeDock()
     m_dockRemoved = true;
     m_atDock = false;
     logEvent("Dock removed");
-    showToast("Dock removed. Use ⌂ Set dock to place it again.");
+    showToast("Dock removed. Use Set dock to place it again.");
 }
 
 // ============================================================ object (ball) search
@@ -1004,7 +1117,7 @@ void MainWindow::showOutcome(bool success, const QString &reason)
         m_outcome->play(OutcomeOverlay::Kind::Success, "MISSION SUCCESSFUL",
                         QString("Ball found at x %1 m, y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
     else
-        m_outcome->play(OutcomeOverlay::Kind::Failure, "YOU FAILED", reason);
+        m_outcome->play(OutcomeOverlay::Kind::Failure, "MISSION FAILED", reason);
 }
 
 // ============================================================ mission execution
@@ -1018,7 +1131,7 @@ bool MainWindow::canMove(QString *reason) const
     else if (m_safetyStop)
         *reason = "release the safety stop first";
     else if (!m_localized)
-        *reason = "the robot is not localized – use ⌖ Set pose";
+        *reason = "the robot is not localized – use Set pose";
     else
         return true;
     return false;
@@ -1049,7 +1162,7 @@ void MainWindow::startMission()
     m_missionIsDocking = false;
     m_atDock = false;
     if (!m_recorder.isRecording())
-        startRecording(true);
+        startRecording();
     openDiagnostics();
     m_mission.start(m_points);
     logEvent(QString("Mission started: %1 points").arg(m_points.size()));
@@ -1082,7 +1195,7 @@ void MainWindow::returnToDock()
 {
     QString reason;
     if (!m_hasDock)
-        reason = "no dock position is known – use ⌂ Set dock";
+        reason = "no dock position is known – use Set dock";
     else if (m_mission.isActive())
         reason = "a mission is running - abort it first";
     else
@@ -1110,7 +1223,7 @@ void MainWindow::returnToDock()
     m_missionIsDocking = true;
     m_atDock = false;
     if (!m_recorder.isRecording())
-        startRecording(true);
+        startRecording();
     if (!m_diagFile.isOpen())
         openDiagnostics();
     m_mission.start(path, m_dock.theta);
@@ -1151,8 +1264,7 @@ void MainWindow::onMissionState(MissionController::State state)
         m_atDock = m_missionIsDocking && m_mission.state() == State::Completed;
         m_missionIsDocking = false;
         m_diagFile.close();
-        if (m_autoRecording)
-            stopRecording();
+        stopRecording();
         updateRoute();
     });
 }
@@ -1272,15 +1384,8 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event)
     QMainWindow::keyReleaseEvent(event);
 }
 
-void MainWindow::toggleRecording()
-{
-    if (m_recorder.isRecording())
-        stopRecording();
-    else
-        startRecording(false);
-}
-
-void MainWindow::startRecording(bool automatic)
+// Every mission (and return to dock) is recorded automatically; the recording stops when it ends.
+void MainWindow::startRecording()
 {
     const QString dir = appDir("recordings") + '/' + QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
     QString error;
@@ -1288,9 +1393,7 @@ void MainWindow::startRecording(bool automatic)
         showToast("Recording failed: " + error, true);
         return;
     }
-    m_autoRecording = automatic;
-    Theme::setProperty(m_recordButton, "recording", true);
-    m_recorder.addEvent(automatic ? "Recording started with the mission" : "Recording started");
+    m_recorder.addEvent("Recording started with the mission");
 }
 
 void MainWindow::stopRecording()
@@ -1299,9 +1402,6 @@ void MainWindow::stopRecording()
         return;
     m_recorder.addEvent("Recording stopped");
     m_recorder.stop();
-    m_autoRecording = false;
-    Theme::setProperty(m_recordButton, "recording", false);
-    m_recordButton->setText("●  RECORD");
     showToast("Recording saved: " + QFileInfo(m_recorder.directory()).fileName());
 }
 
@@ -1392,7 +1492,7 @@ void MainWindow::refreshUi()
         danger << QString("Route blocked at point %1 – move or remove it").arg(m_route.blockedLegs.first() + 1);
     if (m_connected && m_hasPose && !m_localized && m_connectClock.elapsed() > 4000)
         warn << QString("Robot out of mission map – LiDAR matches the map only by %1 %. "
-                        "Map changed or robot lost: use ⌖ Set pose")
+                        "Map changed or robot lost: use Set pose")
                     .arg(qRound(m_mapFit * 100));
     if (active && m_mission.state() == State::Running && m_mission.targetIndex() > 0) {
         const int t = m_mission.targetIndex();
@@ -1411,55 +1511,44 @@ void MainWindow::refreshUi()
     if (all.isEmpty()) {
         m_banner->hide();
     } else {
-        m_banner->setText((danger.isEmpty() ? (warn.isEmpty() ? "ℹ  " : "⚠  ") : "⛔  ") + all.join("\n"));
+        m_banner->setText(all.join("\n")); // the colour shows the level, no symbol
         Theme::setProperty(m_banner, "level", !danger.isEmpty() ? "danger" : !warn.isEmpty() ? "warn" : "info");
         m_banner->show();
     }
 
-    // ---- connection / localization
+    // ---- connection (no Disconnect button: the connection lasts until the application closes)
     m_ipEdit->setVisible(!m_connected);
-    m_changeMapButton->setEnabled(!m_connected);
-    m_connectButton->setText(m_connected ? "Disconnect" : "Connect");
-    Theme::setProperty(m_connectButton, "role", m_connected ? "" : "primary");
+    m_connectButton->setVisible(!m_connected);
+    // Mission planning and control appear only after connecting; before that, only the
+    // connection, the map (with Change map) and the camera are shown.
+    m_changeMapButton->setVisible(!m_connected);
+    for (QWidget *w : {static_cast<QWidget *>(m_missionCard), m_routeEditor, static_cast<QWidget *>(m_startButton),
+                       static_cast<QWidget *>(m_pauseButton), static_cast<QWidget *>(m_abortButton),
+                       static_cast<QWidget *>(m_missionSeparator), static_cast<QWidget *>(m_dockButton)})
+        w->setVisible(m_connected);
     QString connState;
     if (!m_connected) {
-        m_connectionLabel->setText("⚠ ROBOT NOT CONNECTED");
-        connState = "alarm";
+        m_connectionLabel->setText("ROBOT NOT CONNECTED");
+        connState = "offline"; // amber, same as a lost connection
     } else if (dataFresh()) {
-        m_connectionLabel->setText("● Connected  " + m_ipEdit->text());
+        m_connectionLabel->setText("Connected  " + m_ipEdit->text());
         Theme::setProperty(m_connectionLabel, "state", "ok");
         connState = "ok";
     } else if (m_hasSample) {
-        m_connectionLabel->setText("✖ CONNECTION LOST");
-        connState = "alarm";
+        m_connectionLabel->setText("CONNECTION LOST");
+        connState = "offline"; // same look as "ROBOT NOT CONNECTED"; the banner over the map still warns
     } else {
-        m_connectionLabel->setText("◌ Connecting to " + m_ipEdit->text() + "…");
+        m_connectionLabel->setText("Connecting to " + m_ipEdit->text() + "…");
         connState = "warn";
     }
     Theme::setProperty(m_connectionBox, "state", connState);
-    if (!m_connected) {
-        m_localizationLabel->setText("–");
-        Theme::setProperty(m_localizationLabel, "state", "off");
-        m_poseLabel->clear();
-    } else {
-        m_localizationLabel->setText(m_localized ? QString("✔ Localized, %1 % match").arg(qRound(m_mapFit * 100))
-                                                 : QString("⚠ Localizing… %1 % match").arg(qRound(m_mapFit * 100)));
-        Theme::setProperty(m_localizationLabel, "state", m_localized ? "ok" : "warn");
-        m_poseLabel->setText(m_hasPose ? QString("x  %1 m\ny  %2 m\nθ  %3°")
-                                             .arg(m_pose.x / 1000, 0, 'f', 2)
-                                             .arg(m_pose.y / 1000, 0, 'f', 2)
-                                             .arg(qRound(m_pose.theta * 180 / kPi))
-                                       : QString());
-    }
     m_battery->setLevel(m_sample.batteryPercent, m_connected && m_hasSample && m_sample.batteryKnown, m_sample.charging);
 
     // ---- mission card
     const double remaining = m_mission.remainingMm(m_pose);
     QString status = active || m_mission.state() == State::Completed || m_mission.state() == State::Aborted
         ? m_mission.stateText()
-        : QString("%1 points planned (%2 operation)")
-              .arg(m_points.size())
-              .arg(std::count_if(m_points.begin(), m_points.end(), [](const Waypoint &w) { return w.operation; }));
+        : QString("%1 points planned").arg(m_points.size());
     if (m_missionIsDocking && active)
         status = "Returning to dock – " + status;
     else if (!active && m_atDock && m_mission.state() == State::Completed)
@@ -1470,17 +1559,17 @@ void MainWindow::refreshUi()
     const int total = std::max(1, int(m_mission.pointCount()));
     m_progress->setValue(m_mission.state() == State::Completed ? 100 : active ? 100 * m_mission.targetIndex() / total : 0);
     m_progress->setFormat(active ? QString("point %1 / %2").arg(m_mission.targetIndex() + 1).arg(total) : "%p %");
-    m_startButton->setText(m_mission.state() == State::Paused ? "▶ Resume" : "▶ Start");
+    m_startButton->setText(m_mission.state() == State::Paused ? "▶ Resume" : "▶ Start mission");
     m_startButton->setEnabled(!active || m_mission.state() == State::Paused);
     m_pauseButton->setEnabled(active && m_mission.state() != State::Paused);
     m_abortButton->setEnabled(active);
     m_dockButton->setEnabled(!active);
     // Object search indication: during the mission and after it ended.
     if (m_ballFound) {
-        m_ballLabel->setText(QString("● BALL FOUND\nx %1 m  y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
+        m_ballLabel->setText(QString("BALL FOUND\nx %1 m  y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
     } else {
         const bool searching = active && !m_missionIsDocking;
-        m_ballLabel->setText(searching ? "◌ Searching for the ball…" : "Ball: not found");
+        m_ballLabel->setText(searching ? "Searching for the ball…" : "Ball: not found");
     }
     Theme::setProperty(m_ballLabel, "found", m_ballFound);
     if (m_detectionAge.isValid() && m_detectionAge.elapsed() > 800 && !m_detectionBox.isEmpty()) {
@@ -1494,10 +1583,6 @@ void MainWindow::refreshUi()
     for (QPushButton *b : m_padButtons)
         b->setEnabled(m_connected && !active && !m_safetyStop);
     m_recordingsButton->setEnabled(!active);
-    if (m_recorder.isRecording()) {
-        const qint64 s = m_recorder.elapsedMs() / 1000;
-        m_recordButton->setText(QString("■  STOP REC  %1:%2").arg(s / 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0')));
-    }
 
     // ---- map scene
     MapView::Scene scene;

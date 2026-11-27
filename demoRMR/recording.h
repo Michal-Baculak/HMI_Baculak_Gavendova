@@ -64,6 +64,11 @@ struct Stamped
 class Recording
 {
 public:
+    // Mission result of a recording: successful when the ball was found, failed when a
+    // mission ran without finding it, None for a recording without a mission.
+    enum class Outcome { None, Success, Failure };
+    static Outcome outcomeOf(const QString &directory);
+
     bool load(const QString &directory, QString *error);
     bool isLoaded() const { return m_duration > 0 || !m_poses.isEmpty(); }
 
@@ -80,7 +85,9 @@ public:
     Scan scanAt(qint64 t) const;
     QString framePathAt(qint64 t) const;
     QVector<QPointF> trailUntil(qint64 t) const;
-    QVector<QPointF> ballsUntil(qint64 t) const;
+    // Found ball(s), for the whole recording: a successful mission shows its ball all the time.
+    QVector<QPointF> balls() const;
+    qint64 ballFoundMs() const; // when the ball was found, -1 if never
 
 private:
     QString m_directory;

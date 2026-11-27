@@ -20,8 +20,7 @@ struct ThemeColors
     QColor muted;
     QColor primary;
     QColor route;
-    QColor transitPoint;
-    QColor operationPoint;
+    QColor routePoint;
     QColor robot;
     QColor lidar;
     QColor ball;

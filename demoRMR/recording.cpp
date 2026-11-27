@@ -192,6 +192,19 @@ bool Recording::load(const QString &directory, QString *error)
     return true;
 }
 
+Recording::Outcome Recording::outcomeOf(const QString &directory)
+{
+    QFile data(directory + "/data.csv");
+    if (!data.open(QIODevice::ReadOnly))
+        return Outcome::None;
+    const QByteArray content = data.readAll();
+    if (content.contains(",BALL,") || content.contains(",EVENT,Mission successful"))
+        return Outcome::Success;
+    if (content.contains(",EVENT,Mission failed") || content.contains(",EVENT,Mission started"))
+        return Outcome::Failure;
+    return Outcome::None;
+}
+
 bool Recording::poseAt(qint64 t, Pose *pose) const
 {
     const int i = indexAt(m_poses, t);
@@ -241,11 +254,15 @@ QVector<QPointF> Recording::trailUntil(qint64 t) const
     return trail;
 }
 
-QVector<QPointF> Recording::ballsUntil(qint64 t) const
+QVector<QPointF> Recording::balls() const
 {
     QVector<QPointF> balls;
-    const int last = indexAt(m_balls, t);
-    for (int i = 0; i <= last; ++i)
-        balls.append(m_balls[i].value);
+    for (const Stamped<QPointF> &b : m_balls)
+        balls.append(b.value);
     return balls;
+}
+
+qint64 Recording::ballFoundMs() const
+{
+    return m_balls.isEmpty() ? -1 : m_balls.first().t;
 }

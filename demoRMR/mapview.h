@@ -46,15 +46,16 @@ public:
     void setTool(Tool tool);
     Tool tool() const { return m_tool; }
     void showRejected(const QPointF &world);
-    // The large view keeps a strip at the bottom free for overlays; the small side view does not.
-    void setOverlayStrip(bool reserve);
     // Picture shown in the middle of the map (half of its size); a null image hides it.
     void setPopup(const QImage &image);
 
     QPointF toWidget(const QPointF &world) const;
     QPointF toWorld(const QPointF &widgetPos) const;
+    // Where the map is drawn inside the widget (empty without a map).
+    QRectF mapRect() const;
 
 signals:
+    void mapRectChanged();                        // the map was loaded or the widget resized
     void addRequested(const QPointF &world, bool operation);
     void removeRequested(int index);              // -1: nothing under the finger
     void dockRemoveRequested();                   // Remove tool tapped on the dock
@@ -68,6 +69,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     const MapGrid *m_map = nullptr;
@@ -86,10 +88,8 @@ private:
     QElapsedTimer m_rejectedClock;
     QTimer m_blinkTimer;
     bool m_blinkOn = true;
-    bool m_overlayStrip = true;
     QImage m_popup;
 
-    QRectF mapRect() const;
     double pixelsPerMm() const;
     int pointAt(const QPointF &widgetPos) const;
     bool dockAt(const QPointF &widgetPos) const;
