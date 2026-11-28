@@ -115,9 +115,11 @@ QLabel[role="section"] { font-size: 12px; font-weight: bold; color: #000000; }
 QPushButton[role="pad"] { font-size: 20px; min-width: 52px; min-height: 32px; }
 QFrame[role="toppanel"] { background: @surface@; border: 2px solid @border@; border-radius: 10px; }
 QFrame[role="toppanel"] QLabel { background: transparent; }
+QWidget[role="group"] { background: transparent; }
 QLabel[role="headline"] { font-size: 15px; font-weight: bold; color: #000000; }
 QFrame[role="vsep"] { background: @border@; min-width: 2px; max-width: 2px; border: none; }
-QFrame[role="conn"] { background: @bg@; border: 1px solid @border@; border-radius: 8px; }
+QFrame[role="hsep"] { background: @border@; min-height: 2px; max-height: 2px; border: none; }
+QFrame[role="conn"] { background: transparent; border: 1px solid @border@; border-radius: 8px; }
 QFrame[role="conn"][state="warn"] { background: #FFB000; border: 2px solid #8A5F00; }
 QFrame[role="conn"][state="offline"] { background: #FFB000; border: 3px solid #8A5F00; }
 QFrame[role="conn"][state="offline"] QLabel { color: #000000; font-weight: bold; font-size: 17px; }

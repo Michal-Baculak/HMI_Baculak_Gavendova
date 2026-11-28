@@ -315,70 +315,70 @@ QWidget *MainWindow::buildConnectionBox()
 
 QWidget *MainWindow::buildTopPanel()
 {
-    // One row: connection (left), mission control (middle), battery (right).
+    // One row: route editor groups (POINTS | ROBOT & DOCK | ROUTE FILE) on the left,
+    // connection status and battery on the right.
     auto *panel = new QFrame(this);
     panel->setProperty("role", "toppanel");
     auto *row = new QHBoxLayout(panel);
-    row->setContentsMargins(8, 6, 8, 6);
+    row->setContentsMargins(8, 4, 8, 6);
     row->setSpacing(8);
-    m_missionSeparator = new QFrame(panel);
-    m_missionSeparator->setProperty("role", "vsep");
 
-    m_startButton = makeButton("▶ Start mission", "Start the mission from the robot's position", panel);
-    m_startButton->setProperty("role", "primary");
-    m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", panel);
-    m_abortButton = makeButton("■ Abort", "Abort the mission, the robot stops", panel);
-    m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", panel);
-    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
-    connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
-    connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
-    connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
+    m_routeEditor = buildRouteEditor(panel);
     m_battery = new BatteryWidget(panel);
     m_battery->setAlignRight(true); // as far right in the top bar as possible
 
+    row->addWidget(m_routeEditor);
+    row->addStretch(1);
     row->addWidget(buildConnectionBox(), 0, Qt::AlignVCenter);
-    row->addStretch(1);
-    row->addWidget(m_startButton);
-    row->addWidget(m_pauseButton);
-    row->addWidget(m_abortButton);
-    row->addWidget(m_missionSeparator);
-    row->addWidget(m_dockButton);
-    row->addStretch(1);
     row->addWidget(m_battery, 0, Qt::AlignVCenter);
     return panel;
 }
 
 QWidget *MainWindow::buildLeftColumn()
 {
-    // The only side column: camera, mission, route editor and the fixed buttons; the map
-    // takes the rest of the width.
+    // The only side column: small view, view switch, app buttons, mission card with the
+    // mission controls, STOP at the bottom. The map takes the rest of the width.
     auto *column = new QWidget(this);
-    column->setFixedWidth(300); // wide enough for "Operation 1" / "Operation 2"
+    column->setFixedWidth(220);
     auto *layout = new QVBoxLayout(column);
     layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignLeftColumn()
     layout->setSpacing(8);
     m_leftLayout = layout;
 
-    // View switch above the small view; its top is in line with the map.
-    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", column);
-    m_viewButton->setMinimumWidth(150);
-    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
-    layout->addWidget(m_viewButton, 0, Qt::AlignLeft);
-
-    // Small view: the camera, or the map after the views were swapped. 210 px normally;
-    // it may shrink when the column would otherwise be taller than the map.
+    // Small view: the camera, or the map after the views were swapped. Its top is in line
+    // with the map; it may shrink when the column would otherwise be taller than the map.
     m_sensorView = new SensorView(column);
     auto *slot = new QWidget(column);
     slot->setMinimumHeight(100);
-    slot->setMaximumHeight(210);
+    slot->setMaximumHeight(160);
     m_sideSlot = new QVBoxLayout(slot);
     m_sideSlot->setContentsMargins(0, 0, 0, 0);
     m_sideSlot->addWidget(m_sensorView);
     layout->addWidget(slot);
 
+    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", column);
+    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
+    m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
+    connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
+    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
+    connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
+        if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
+            showToast("Stop the robot / mission before opening recordings.", true);
+            return;
+        }
+        m_replayPage->refreshList();
+        m_pages->setCurrentWidget(m_replayPage);
+    });
+    for (QPushButton *b : {m_viewButton, m_themeButton, m_recordingsButton}) {
+        b->setMinimumHeight(36);
+        layout->addWidget(b);
+    }
+
+    // Mission card: state, progress, ball search, then the mission controls.
     auto *card = makeCard(column);
     auto *c = new QVBoxLayout(card);
     c->setContentsMargins(8, 8, 8, 8);
+    c->setSpacing(6);
     c->addWidget(makeTitle("MISSION", card));
     m_missionLabel = new QLabel(card);
     m_missionLabel->setWordWrap(true);
@@ -390,11 +390,25 @@ QWidget *MainWindow::buildLeftColumn()
     m_ballLabel->setProperty("role", "ball");
     m_ballLabel->setWordWrap(true);
     c->addWidget(m_ballLabel);
+    m_missionSeparator = new QFrame(card);
+    m_missionSeparator->setProperty("role", "hsep");
+    c->addWidget(m_missionSeparator);
+    m_startButton = makeButton("▶ Start mission", "Start the mission from the robot's position", card);
+    m_startButton->setProperty("role", "primary");
+    m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", card);
+    m_abortButton = makeButton("■ Abort", "Abort the mission, the robot stops", card);
+    m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", card);
+    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
+    connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
+    connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
+    connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
+    for (QPushButton *b : {m_startButton, m_pauseButton, m_abortButton, m_dockButton})
+        c->addWidget(b);
     m_missionCard = card;
     layout->addWidget(card);
 
     // Changing the map is possible only before connecting (the map is sent to AMCL then),
-    // so the button is shown only while disconnected, when the mission block is hidden.
+    // so the button is shown only while disconnected, when the mission card is hidden.
     m_changeMapButton = makeButton("Change map", "Select another map", column);
     m_changeMapButton->setMinimumHeight(40);
     connect(m_changeMapButton, &QPushButton::clicked, this, [this] {
@@ -402,9 +416,6 @@ QWidget *MainWindow::buildLeftColumn()
         m_pages->setCurrentWidget(m_selectPage);
     });
     layout->addWidget(m_changeMapButton);
-
-    m_routeEditor = buildRouteEditor(column);
-    layout->addWidget(m_routeEditor);
 
 #ifdef HMI_DEV_MODE
     // Manual drive (development mode only): hold a button, or the arrow keys / WASD.
@@ -431,7 +442,6 @@ QWidget *MainWindow::buildLeftColumn()
 #endif
     layout->addStretch(1);
 
-    // Bottom: PINK / BLUE and RECORDINGS side by side, STOP under them.
     m_stopButton = makeButton("STOP", "Safety stop: stops the robot immediately (Space / Esc)", column);
     m_stopButton->setProperty("role", "stop");
     connect(m_stopButton, &QPushButton::clicked, this, [this] {
@@ -440,41 +450,36 @@ QWidget *MainWindow::buildLeftColumn()
         else
             engageSafetyStop("operator");
     });
-    m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
-    connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
-    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
-    connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
-        if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
-            showToast("Stop the robot / mission before opening recordings.", true);
-            return;
-        }
-        m_replayPage->refreshList();
-        m_pages->setCurrentWidget(m_replayPage);
-    });
-    auto *pair = new QHBoxLayout;
-    pair->setSpacing(10);
-    for (QPushButton *b : {m_themeButton, m_recordingsButton}) {
-        b->setMinimumHeight(36);
-        pair->addWidget(b);
-    }
-    layout->addLayout(pair);
-    m_stopButton->setMinimumHeight(52);
+    m_stopButton->setMinimumHeight(64);
     layout->addWidget(m_stopButton);
     return column;
 }
 
 QWidget *MainWindow::buildRouteEditor(QWidget *parent)
 {
-    // Map editing tools (points, robot pose and dock) and the route file buttons.
-    auto *card = makeCard(parent);
-    auto *grid = new QGridLayout(card);
-    grid->setContentsMargins(10, 10, 10, 10);
-    grid->setHorizontalSpacing(8);
-    grid->setVerticalSpacing(6);
-    auto section = [card](const QString &text) {
-        auto *l = new QLabel(text, card);
-        l->setProperty("role", "section");
-        return l;
+    // Map editing tools and the route file buttons in three captioned groups for the top bar.
+    auto *editor = new QWidget(parent);
+    editor->setProperty("role", "group"); // no background of its own: the top bar's shows through
+    auto *row = new QHBoxLayout(editor);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    auto group = [editor, row](const QString &caption, const QList<QPushButton *> &buttons, bool separator) {
+        if (separator) {
+            auto *line = new QFrame(editor);
+            line->setProperty("role", "vsep");
+            row->addWidget(line);
+        }
+        auto *box = new QVBoxLayout;
+        box->setSpacing(2);
+        auto *label = new QLabel(caption, editor);
+        label->setProperty("role", "section");
+        box->addWidget(label);
+        auto *buttons_ = new QHBoxLayout;
+        buttons_->setSpacing(6);
+        for (QPushButton *b : buttons)
+            buttons_->addWidget(b);
+        box->addLayout(buttons_);
+        row->addLayout(box);
     };
 
     struct ToolDef { MapView::Tool tool; const char *text; const char *tip; };
@@ -491,10 +496,10 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
     m_tools->setExclusive(false);
     QList<QPushButton *> toolButtons;
     for (const ToolDef &t : tools) {
-        auto *b = makeButton(t.text, t.tip, card);
+        auto *b = makeButton(t.text, t.tip, editor);
         b->setCheckable(true);
         b->setProperty("role", "tool");
-        b->setIconSize(QSize(20, 20));
+        b->setIconSize(QSize(18, 18));
         m_tools->addButton(b, int(t.tool));
         toolButtons << b;
     }
@@ -514,36 +519,19 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
     updateIcons();
     connect(&Theme::instance(), &Theme::changed, this, updateIcons);
 
-    m_saveButton = makeButton("Save", "Save the route to a file", card);
-    m_loadButton = makeButton("Load", "Load a route from a file", card);
-    m_clearButton = makeButton("Clear", "Remove all points", card);
+    m_saveButton = makeButton("Save", "Save the route to a file", editor);
+    m_loadButton = makeButton("Load", "Load a route from a file", editor);
+    m_clearButton = makeButton("Clear", "Remove all points", editor);
     connect(m_saveButton, &QPushButton::clicked, this, &MainWindow::saveMissionFile);
     connect(m_loadButton, &QPushButton::clicked, this, &MainWindow::loadMissionFile);
     connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
-    auto *files = new QHBoxLayout;
-    files->setSpacing(8);
-    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton}) {
-        b->setProperty("role", "small"); // slimmer than normal buttons, the column is tall
-        files->addWidget(b);
-    }
+    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
+        b->setProperty("role", "small");
 
-    // Four equal columns, every button spans two of them. Transit sits alone on its row,
-    // above Operation 1 and aligned with its left edge.
-    for (int col = 0; col < 4; ++col)
-        grid->setColumnStretch(col, 1);
-    grid->addWidget(makeTitle("ROUTE EDITOR", card), 0, 0, 1, 4);
-    grid->addWidget(section("POINTS"), 1, 0, 1, 4);
-    grid->addWidget(toolButtons[0], 2, 0, 1, 2); // Transit
-    grid->addWidget(toolButtons[1], 3, 0, 1, 2); // Operation 1
-    grid->addWidget(toolButtons[2], 3, 2, 1, 2); // Operation 2
-    grid->addWidget(toolButtons[3], 4, 0, 1, 2); // Move
-    grid->addWidget(toolButtons[4], 4, 2, 1, 2); // Remove
-    grid->addWidget(section("ROBOT & DOCK"), 5, 0, 1, 4);
-    grid->addWidget(toolButtons[5], 6, 0, 1, 2); // Set pose
-    grid->addWidget(toolButtons[6], 6, 2, 1, 2); // Set dock
-    grid->addWidget(section("ROUTE FILE"), 7, 0, 1, 4);
-    grid->addLayout(files, 8, 0, 1, 4);
-    return card;
+    group("POINTS", toolButtons.mid(0, 5), false);
+    group("ROBOT & DOCK", toolButtons.mid(5, 2), true);
+    group("ROUTE FILE", {m_saveButton, m_loadButton, m_clearButton}, true);
+    return editor;
 }
 
 void MainWindow::swapViews()

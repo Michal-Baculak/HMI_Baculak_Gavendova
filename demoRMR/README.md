@@ -4,13 +4,14 @@
 
 1. **Select map** – the start screen shows *NO MAP LOADED*. Use *SELECT MAP…* or a bundled map
    (`maps/simulator.txt` = Kobuki simulator world, `maps/mapa.txt` = lab map).
-2. **Connect** – the connection box in the top panel is red and blinking while the robot is not
-   connected. Enter the robot IP (editable only while disconnected) and press *Connect*; the box then
-   shrinks to a short status line. AMCL localizes in the selected map. If the status does not reach
+2. **Connect** – the connection box at the right of the top bar (next to the battery) is amber
+   while the robot is not connected. Enter the robot IP and press *Connect*; the box then shrinks to a
+   short status line. The route tools and the mission card appear only after connecting; before that,
+   *Change map* is shown in the left column. AMCL localizes in the selected map. If the status does not reach
    *Localized*, use **⌖ Set pose**: press on the robot's position and drag towards its heading.
    The first confirmed pose also places the dock unless the operator removed it.
-3. **Plan** – second row of the top panel:
-   * **+ Transit / + Operation** – tap the map to append a point; tapping on a route leg inserts the
+3. **Plan** – top bar, groups POINTS | ROBOT & DOCK | ROUTE FILE:
+   * **Transit / Operation 1 / Operation 2** – tap the map to append a point; tapping on a route leg inserts the
      point into that leg. At an operation point the robot turns a full circle, beeps and a picture
      pops up in the middle of the map while it turns.
    * **− Remove** – tap a point, or the dock to remove it. **✥ Move** – drag a point.
@@ -20,16 +21,16 @@
      message and a red ✕.
    * A leg crossing a wall is drawn red with a ! marker; *Start* and adding further points are
      blocked until the point is moved or removed.
-   * *Save* / *Load* / *Clear* (first row) store the route as JSON (millimetres in the map frame) in
+   * *Save* / *Load* / *Clear* (ROUTE FILE) store the route as JSON (millimetres in the map frame) in
      `missions/`.
-4. **Execute** – *▶ Start*, *❚❚ Pause* / *▶ Resume*, *■ Abort*, *⌂ Return to dock* (first row). The
-   mission card on the left shows the current point, remaining distance, speed and the ball search
+4. **Execute** – *▶ Start mission*, *❚❚ Pause* / *▶ Resume*, *■ Abort*, *⌂ Return to dock* in the
+   mission card in the left column. The card also shows the current point, remaining distance, speed and the ball search
    state. Every mission is recorded automatically.
 5. **Object search** – during a mission the camera is searched for the ball (see below). When it is
    found, a beep sounds, the ball is drawn on the map as a full red circle, a photo is saved to
    `photos/` and the mission card shows *BALL FOUND*. A mission is **successful** when the ball was
    found: at its end confetti is shown, otherwise a *MISSION FAILED* screen (tap to close either).
-6. **Views** – *Camera view* / *Map view* swaps the large view and the small view in the right column.
+6. **Views** – *Camera view* / *Map view* swaps the large view and the small view at the top of the left column.
 7. **Safety** – the red **STOP** button (or Space / Esc) stops the robot at once and latches until
    *RELEASE STOP*. A pressed bumper triggers it too. The robot stops in front of obstacles on the
    route and continues 1.5 s after the way is free; it also stops when LiDAR or robot data is
