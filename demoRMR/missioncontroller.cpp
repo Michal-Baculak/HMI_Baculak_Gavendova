@@ -44,8 +44,18 @@ void MissionController::start(const QVector<Waypoint> &points, std::optional<dou
 
 void MissionController::pause()
 {
-    if (m_state == State::Running || m_state == State::Obstacle || m_state == State::Operation)
+    if (m_state == State::Running || m_state == State::Obstacle || m_state == State::Operation
+        || m_state == State::Waiting)
         setState(State::Paused);
+}
+
+void MissionController::continueFromWait()
+{
+    if (m_state != State::Waiting)
+        return;
+    m_last = {};
+    emit waypointReached(m_target, true);
+    advance();
 }
 
 void MissionController::resume()
@@ -68,7 +78,7 @@ void MissionController::abort(const QString &reason)
 bool MissionController::isActive() const
 {
     return m_state == State::Running || m_state == State::Paused || m_state == State::Obstacle
-           || m_state == State::Operation;
+           || m_state == State::Operation || m_state == State::Waiting;
 }
 
 void MissionController::setState(State s)
@@ -88,6 +98,7 @@ QString MissionController::stateText() const
     case State::Paused: return "Paused at point " + progress;
     case State::Obstacle: return "Obstacle on route - waiting, point " + progress;
     case State::Operation: return "Operation task at point " + progress;
+    case State::Waiting: return "Waiting for the operator at point " + progress;
     case State::Completed: return "Mission completed";
     case State::Aborted: return "Mission aborted: " + m_abortReason;
     }
@@ -107,7 +118,7 @@ double MissionController::remainingMm(const Pose &pose) const
 MissionController::Command MissionController::update(const Pose &pose, double dtSec, double frontClearanceMm)
 {
     m_diag = {};
-    if (m_state == State::Paused || !isActive())
+    if (m_state == State::Paused || m_state == State::Waiting || !isActive())
         return m_last = {};
 
     if (m_state == State::Operation) {
@@ -135,15 +146,20 @@ MissionController::Command MissionController::update(const Pose &pose, double dt
     }
 
     const Waypoint &target = m_points[m_target];
-    const bool stopsHere = target.operation || m_target == m_points.size() - 1;
+    const bool stopsHere = target.isOperation() || m_target == m_points.size() - 1;
     const double dist = distance(pose.point(), target.pos);
     m_diag.distanceMm = dist;
     if (dist < (stopsHere ? kStopTolerance : kTransitTolerance)) {
-        if (target.operation) {
+        if (target.type == PointType::Turn) {
             m_operationTurned = 0.0;
             m_lastTheta = pose.theta;
             setState(State::Operation);
             emit operationStarted(m_target);
+            return m_last = {};
+        }
+        if (target.type == PointType::Wait) {
+            setState(State::Waiting);
+            emit waitStarted(m_target);
             return m_last = {};
         }
         emit waypointReached(m_target, false);

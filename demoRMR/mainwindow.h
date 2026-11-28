@@ -93,9 +93,9 @@ private:
     // ---- model
     MapGrid m_map;
     QVector<Waypoint> m_points;
+    QVector<Waypoint> m_lastRoute; // points of the last completed mission, for Return to dock
     RouteCheck m_route;
     bool m_hasDock = false;
-    bool m_dockRemoved = false; // the operator removed the dock: do not place it automatically
     Pose m_dock;
 
     robot m_robot;
@@ -166,8 +166,10 @@ private:
     // ---- map and mission editing
     void clearTool();
     bool loadMap(const QString &path);
-    void addPoint(const QPointF &world, bool operation);
+    void addPoint(const QPointF &world, PointType type);
     void removePoint(int index);
+    void setPointType(int index, PointType type);
+    void continueFromWait();
     void movePoint(int index, const QPointF &world);
     QString rejectionReason(const QPointF &world) const;
     void updateRoute();

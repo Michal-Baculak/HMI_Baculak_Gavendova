@@ -16,7 +16,8 @@ class MissionController : public QObject
 {
     Q_OBJECT
 public:
-    enum class State { Idle, Running, Paused, Obstacle, Operation, Completed, Aborted };
+    // Operation: turn task in progress. Waiting: stopped at a wait point until continueFromWait().
+    enum class State { Idle, Running, Paused, Obstacle, Operation, Waiting, Completed, Aborted };
 
     struct Command
     {
@@ -39,6 +40,8 @@ public:
     void pause();
     void resume();
     void abort(const QString &reason);
+    // The operator confirmed the wait point: drive on to the next point.
+    void continueFromWait();
 
     Command update(const Pose &pose, double dtSec, double frontClearanceMm);
 
@@ -58,6 +61,7 @@ signals:
     void stateChanged(MissionController::State state);
     void waypointReached(int index, bool operation);
     void operationStarted(int index);
+    void waitStarted(int index);
 
 private:
     QVector<Waypoint> m_points;

@@ -9,6 +9,25 @@
 #include <QJsonObject>
 #include <algorithm>
 
+QString pointTypeName(PointType type)
+{
+    switch (type) {
+    case PointType::Turn: return "operation";
+    case PointType::Wait: return "wait";
+    case PointType::Transit: break;
+    }
+    return "transit";
+}
+
+PointType pointTypeFromName(const QString &name)
+{
+    if (name == "operation")
+        return PointType::Turn;
+    if (name == "wait")
+        return PointType::Wait;
+    return PointType::Transit;
+}
+
 // Walks a leg and reports its first unsafe point. When the robot itself stands
 // closer to a wall than the safety radius, the unsafe stretch it starts in is skipped.
 static bool legCollision(const MapGrid &map, const QPointF &from, const QPointF &to,
@@ -82,7 +101,7 @@ bool saveMission(const QString &path, const QString &mapFile, const QVector<Wayp
         QJsonObject o;
         o["x_mm"] = qRound(w.pos.x() * 10.0) / 10.0;
         o["y_mm"] = qRound(w.pos.y() * 10.0) / 10.0;
-        o["type"] = w.operation ? "operation" : "transit";
+        o["type"] = pointTypeName(w.type);
         list.append(o);
     }
     QJsonObject root;
@@ -122,7 +141,7 @@ bool loadMission(const QString &path, QVector<Waypoint> *points, QString *mapFil
             return false;
         }
         loaded.append({QPointF(o["x_mm"].toDouble(), o["y_mm"].toDouble()),
-                       o["type"].toString() == "operation"});
+                       pointTypeFromName(o["type"].toString())});
     }
     *points = loaded;
     *mapFile = root["map"].toString();

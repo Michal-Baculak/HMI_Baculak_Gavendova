@@ -18,7 +18,8 @@ class MapView : public QWidget
 {
     Q_OBJECT
 public:
-    enum class Tool { None, AddTransit, AddOperation, Remove, Move, SetPose, SetDock };
+    // AddOperation places Operation 1 (turn) points, AddWait places Operation 2 (wait) points.
+    enum class Tool { None, AddTransit, AddOperation, AddWait, Remove, Move, SetPose, SetDock };
 
     struct Scene
     {
@@ -56,8 +57,10 @@ public:
 
 signals:
     void mapRectChanged();                        // the map was loaded or the widget resized
-    void addRequested(const QPointF &world, bool operation);
+    void addRequested(const QPointF &world, PointType type);
     void removeRequested(int index);              // -1: nothing under the finger
+    // An operation tool tapped on an existing point of another type: change it to 'type'.
+    void typeChangeRequested(int index, PointType type);
     void dockRemoveRequested();                   // Remove tool tapped on the dock
     void moveRequested(int index, const QPointF &world);
     void poseRequested(const Pose &pose);
@@ -92,6 +95,8 @@ private:
 
     double pixelsPerMm() const;
     int pointAt(const QPointF &widgetPos) const;
+    // Point under the finger that the active operation tool would convert, otherwise -1.
+    int convertiblePointAt(const QPointF &widgetPos) const;
     bool dockAt(const QPointF &widgetPos) const;
     void buildUnsafeImage();
     void drawRoute(QPainter &p);

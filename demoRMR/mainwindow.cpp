@@ -86,17 +86,19 @@ QLabel *makeTitle(const QString &text, QWidget *parent)
     return l;
 }
 
-// Round icon of a route editor tool. Transit / Operation look like the points on the map:
-// a ring and a full circle in the primary colour.
+// Round icon of a route editor tool. Transit / Operation 1 / Operation 2 look like the points
+// on the map: a ring, a full circle and a full rounded square in the primary colour.
 QIcon toolIcon(MapView::Tool tool)
 {
     const ThemeColors &c = Theme::instance().colors();
     QColor fill = c.primary;
     QString glyph = "+";
     bool ring = false;
+    bool square = false;
     switch (tool) {
     case MapView::Tool::AddTransit: ring = true; break;
     case MapView::Tool::AddOperation: break;
+    case MapView::Tool::AddWait: square = true; break;
     case MapView::Tool::Move: fill = c.muted; glyph = "✥"; break;
     case MapView::Tool::Remove: fill = c.danger; glyph = "−"; break;
     case MapView::Tool::SetPose: fill = c.text; glyph = "⌖"; break;
@@ -113,6 +115,10 @@ QIcon toolIcon(MapView::Tool tool)
         p.setPen(QPen(fill, 2.2));
         p.setBrush(Qt::white);
         p.drawEllipse(QRectF(1.6, 1.6, 16.8, 16.8));
+    } else if (square) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(fill);
+        p.drawRoundedRect(QRectF(1, 1, 18, 18), 3.5, 3.5);
     } else {
         p.setPen(Qt::NoPen);
         p.setBrush(fill);
@@ -189,6 +195,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         m_robot.beep(880, 40);
         m_mapView->setPopup(m_operationImage);
         logEvent(QString("Operation task at point %1: full turn + beep").arg(index + 1));
+    });
+    connect(&m_mission, &MissionController::waitStarted, this, [this](int index) {
+        m_robot.beep(520, 60);
+        logEvent(QString("Wait point %1: robot waits for the operator").arg(index + 1));
+        showToast(QString("Robot waits at point %1 – press ▶ Continue to drive on.").arg(index + 1));
     });
 
     // Space / Esc: safety stop from anywhere in the window.
@@ -474,7 +485,8 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
     struct ToolDef { MapView::Tool tool; const char *text; const char *tip; };
     const ToolDef tools[] = {
         {MapView::Tool::AddTransit, "Transit", "Add a transit point: tap the map. Tapping on a route leg inserts the point there."},
-        {MapView::Tool::AddOperation, "Operation 1", "Add an operation point: the robot turns a full circle there."},
+        {MapView::Tool::AddOperation, "Operation 1", "Add an operation point: the robot turns a full circle there. Tap an existing point to turn it into this type."},
+        {MapView::Tool::AddWait, "Operation 2", "Add a wait point: the robot stops there until you press Continue. Tap an existing point to turn it into this type."},
         {MapView::Tool::Move, "Move", "Move a point: drag it."},
         {MapView::Tool::Remove, "Remove", "Remove a point or the dock: tap it."},
         {MapView::Tool::SetPose, "Set pose", "Tell AMCL where the robot is: press at the robot, drag towards its heading."},
@@ -499,16 +511,10 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
                 b->setChecked(false);
         m_mapView->setTool(on ? MapView::Tool(id) : MapView::Tool::None);
     });
-    // Second operation type: placeholder, no action is assigned to it yet.
-    auto *operation2 = makeButton("Operation 2", "Second operation type (not assigned yet)", card);
-    operation2->setProperty("role", "tool");
-    operation2->setIconSize(QSize(20, 20));
-
     // The icons use the theme colours, so they are redrawn when the colour mode changes.
-    auto updateIcons = [this, operation2] {
+    auto updateIcons = [this] {
         for (QAbstractButton *b : m_tools->buttons())
             b->setIcon(toolIcon(MapView::Tool(m_tools->id(b))));
-        operation2->setIcon(toolIcon(MapView::Tool::AddOperation));
     };
     updateIcons();
     connect(&Theme::instance(), &Theme::changed, this, updateIcons);
@@ -532,12 +538,12 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
     grid->addWidget(section("POINTS"), 1, 0, 1, 4);
     grid->addWidget(toolButtons[0], 2, 0, 1, 2); // Transit
     grid->addWidget(toolButtons[1], 3, 0, 1, 2); // Operation 1
-    grid->addWidget(operation2, 3, 2, 1, 2);     // Operation 2
-    grid->addWidget(toolButtons[2], 4, 0, 1, 2); // Move
-    grid->addWidget(toolButtons[3], 4, 2, 1, 2); // Remove
+    grid->addWidget(toolButtons[2], 3, 2, 1, 2); // Operation 2
+    grid->addWidget(toolButtons[3], 4, 0, 1, 2); // Move
+    grid->addWidget(toolButtons[4], 4, 2, 1, 2); // Remove
     grid->addWidget(section("ROBOT & DOCK"), 5, 0, 1, 4);
-    grid->addWidget(toolButtons[4], 6, 0, 1, 2);
-    grid->addWidget(toolButtons[5], 6, 2, 1, 2);
+    grid->addWidget(toolButtons[5], 6, 0, 1, 2); // Set pose
+    grid->addWidget(toolButtons[6], 6, 2, 1, 2); // Set dock
     grid->addWidget(section("ROUTE FILE"), 7, 0, 1, 4);
     grid->addLayout(files, 8, 0, 1, 4);
     return card;
@@ -608,6 +614,7 @@ void MainWindow::buildOperatorPage()
     m_mapView = new MapView(m_operatorPage);
     connect(m_mapView, &MapView::addRequested, this, &MainWindow::addPoint);
     connect(m_mapView, &MapView::removeRequested, this, &MainWindow::removePoint);
+    connect(m_mapView, &MapView::typeChangeRequested, this, &MainWindow::setPointType);
     connect(m_mapView, &MapView::moveRequested, this, &MainWindow::movePoint);
     connect(m_mapView, &MapView::dockRemoveRequested, this, &MainWindow::removeDock);
     connect(m_mapView, &MapView::mapRectChanged, this, &MainWindow::alignSideColumns);
@@ -680,8 +687,8 @@ bool MainWindow::loadMap(const QString &path)
     m_map = map;
     if (!sameMap) {
         m_points.clear();
+        m_lastRoute.clear();
         m_hasDock = false;
-        m_dockRemoved = false;
         m_ballFound = false;
         m_trail.clear();
     }
@@ -708,7 +715,18 @@ QString MainWindow::rejectionReason(const QPointF &world) const
     return QString();
 }
 
-void MainWindow::addPoint(const QPointF &world, bool operation)
+// Point type as the route editor buttons name it.
+static QString pointLabel(PointType type)
+{
+    switch (type) {
+    case PointType::Turn: return "Operation 1";
+    case PointType::Wait: return "Operation 2";
+    case PointType::Transit: break;
+    }
+    return "Transit";
+}
+
+void MainWindow::addPoint(const QPointF &world, PointType type)
 {
     if (m_mission.isActive()) {
         showToast("The route cannot be edited while a mission is running.", true);
@@ -728,13 +746,13 @@ void MainWindow::addPoint(const QPointF &world, bool operation)
     // Tapping near an existing leg inserts the point into that leg.
     const double toleranceMm = 18.0 / std::max(1e-6, m_mapView->toWidget(QPointF(1000, 0)).x() - m_mapView->toWidget(QPointF(0, 0)).x()) * 1000.0;
     const int index = insertIndexFor(m_points, world, toleranceMm);
-    m_points.insert(index, Waypoint{world, operation});
+    m_points.insert(index, Waypoint{world, type});
     updateRoute();
     if (!m_route.ok())
         showToast(QString("The route to point %1 crosses a wall (red mark). Move or remove the point.")
                       .arg(m_route.blockedLegs.first() + 1), true);
     else
-        showToast(QString("%1 point %2 added.").arg(operation ? "Operation" : "Transit").arg(index + 1));
+        showToast(QString("%1 point %2 added.").arg(pointLabel(type)).arg(index + 1));
 }
 
 void MainWindow::removePoint(int index)
@@ -750,6 +768,20 @@ void MainWindow::removePoint(int index)
     m_points.removeAt(index);
     updateRoute();
     showToast(QString("Point %1 removed.").arg(index + 1));
+}
+
+void MainWindow::setPointType(int index, PointType type)
+{
+    if (m_mission.isActive()) {
+        showToast("The route cannot be edited while a mission is running.", true);
+        return;
+    }
+    if (index < 0 || index >= m_points.size() || m_points[index].type == type)
+        return;
+    const PointType old = m_points[index].type;
+    m_points[index].type = type;
+    updateRoute();
+    showToast(QString("Point %1 changed from %2 to %3.").arg(index + 1).arg(pointLabel(old), pointLabel(type)));
 }
 
 void MainWindow::movePoint(int index, const QPointF &world)
@@ -986,8 +1018,6 @@ void MainWindow::setLocalization(const Pose &pose)
     m_amclRejected = 0;
     m_trail.clear();
     m_fitChanged.start();
-    if (!m_hasDock && !m_dockRemoved)
-        setDock(pose); // the robot usually starts on its docking station
     logEvent(QString("Operator set pose x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
     showToast("Pose sent to AMCL.");
 }
@@ -1001,7 +1031,6 @@ void MainWindow::setDock(const Pose &pose)
     }
     m_dock = pose;
     m_hasDock = true;
-    m_dockRemoved = false;
     logEvent(QString("Dock set at x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
 }
 
@@ -1012,7 +1041,6 @@ void MainWindow::removeDock()
         return;
     }
     m_hasDock = false;
-    m_dockRemoved = true;
     m_atDock = false;
     logEvent("Dock removed");
     showToast("Dock removed. Use Set dock to place it again.");
@@ -1143,6 +1171,10 @@ void MainWindow::startMission()
         togglePause();
         return;
     }
+    if (m_mission.state() == MissionController::State::Waiting) {
+        continueFromWait();
+        return;
+    }
     if (m_mission.isActive())
         return;
     QString reason;
@@ -1184,6 +1216,19 @@ void MainWindow::togglePause()
     }
 }
 
+void MainWindow::continueFromWait()
+{
+    if (m_mission.state() != MissionController::State::Waiting)
+        return;
+    QString reason;
+    if (!canMove(&reason)) {
+        showToast("Cannot continue: " + reason + ".", true);
+        return;
+    }
+    logEvent(QString("Operator confirmed wait point %1").arg(m_mission.targetIndex() + 1));
+    m_mission.continueFromWait();
+}
+
 void MainWindow::abortMission()
 {
     if (!m_mission.isActive())
@@ -1207,10 +1252,12 @@ void MainWindow::returnToDock()
     // Go back along the mission points (their legs were collision free) and take the
     // shortest tail of that chain that is free from the robot's position; the
     // last candidate is the direct way to the dock.
+    // After a completed mission the points are cleared, so its route is used instead.
+    const QVector<Waypoint> &route = m_points.isEmpty() ? m_lastRoute : m_points;
     QVector<Waypoint> chain;
-    for (int i = m_points.size() - 1; i >= 0; --i)
-        chain << Waypoint{m_points[i].pos, false};
-    chain << Waypoint{m_dock.point(), false};
+    for (int i = route.size() - 1; i >= 0; --i)
+        chain << Waypoint{route[i].pos};
+    chain << Waypoint{m_dock.point()};
     QVector<Waypoint> path;
     for (int k = chain.size() - 1; k >= 0 && path.isEmpty(); --k)
         if (checkRoute(m_map, m_pose.point(), true, chain.mid(k)).ok())
@@ -1261,6 +1308,12 @@ void MainWindow::onMissionState(MissionController::State state)
     QTimer::singleShot(0, this, [this] {
         if (m_mission.isActive())
             return;
+        // A completed mission clears its points; the route is kept for Return to dock.
+        if (!m_missionIsDocking && m_mission.state() == State::Completed && !m_points.isEmpty()) {
+            m_lastRoute = m_points;
+            m_points.clear();
+            logEvent("Route cleared after the completed mission");
+        }
         m_atDock = m_missionIsDocking && m_mission.state() == State::Completed;
         m_missionIsDocking = false;
         m_diagFile.close();
@@ -1506,6 +1559,8 @@ void MainWindow::refreshUi()
         info << "Unmapped obstacle near the robot";
     if (m_mission.state() == State::Paused)
         info << "Mission paused – press ▶ Resume to continue";
+    if (m_mission.state() == State::Waiting)
+        info << QString("Robot waits at point %1 – press ▶ Continue to drive on").arg(m_mission.targetIndex() + 1);
 
     const QStringList all = danger + warn + info;
     if (all.isEmpty()) {
@@ -1559,8 +1614,10 @@ void MainWindow::refreshUi()
     const int total = std::max(1, int(m_mission.pointCount()));
     m_progress->setValue(m_mission.state() == State::Completed ? 100 : active ? 100 * m_mission.targetIndex() / total : 0);
     m_progress->setFormat(active ? QString("point %1 / %2").arg(m_mission.targetIndex() + 1).arg(total) : "%p %");
-    m_startButton->setText(m_mission.state() == State::Paused ? "▶ Resume" : "▶ Start mission");
-    m_startButton->setEnabled(!active || m_mission.state() == State::Paused);
+    m_startButton->setText(m_mission.state() == State::Paused    ? "▶ Resume"
+                           : m_mission.state() == State::Waiting ? "▶ Continue"
+                                                                 : "▶ Start mission");
+    m_startButton->setEnabled(!active || m_mission.state() == State::Paused || m_mission.state() == State::Waiting);
     m_pauseButton->setEnabled(active && m_mission.state() != State::Paused);
     m_abortButton->setEnabled(active);
     m_dockButton->setEnabled(!active);

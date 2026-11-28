@@ -37,7 +37,7 @@ bool Recorder::start(const QString &directory, const QString &mapPath, const QVe
     QJsonArray list;
     for (const Waypoint &w : points)
         list.append(QJsonObject{{"x_mm", w.pos.x()}, {"y_mm", w.pos.y()},
-                                {"type", w.operation ? "operation" : "transit"}});
+                                {"type", pointTypeName(w.type)}});
     QFile meta(directory + "/meta.json");
     if (meta.open(QIODevice::WriteOnly))
         meta.write(QJsonDocument(QJsonObject{{"map", QFileInfo(mapPath).fileName()},
@@ -149,7 +149,7 @@ bool Recording::load(const QString &directory, QString *error)
         for (const QJsonValue &v : root["waypoints"].toArray()) {
             const QJsonObject o = v.toObject();
             m_waypoints.append({QPointF(o["x_mm"].toDouble(), o["y_mm"].toDouble()),
-                                o["type"].toString() == "operation"});
+                                pointTypeFromName(o["type"].toString())});
         }
     }
 

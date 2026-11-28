@@ -147,6 +147,15 @@ int MapView::pointAt(const QPointF &widgetPos) const
     return best;
 }
 
+int MapView::convertiblePointAt(const QPointF &widgetPos) const
+{
+    if (m_tool != Tool::AddOperation && m_tool != Tool::AddWait)
+        return -1;
+    const PointType toolType = m_tool == Tool::AddWait ? PointType::Wait : PointType::Turn;
+    const int index = pointAt(widgetPos);
+    return index >= 0 && m_scene.points[index].type != toolType ? index : -1;
+}
+
 bool MapView::dockAt(const QPointF &widgetPos) const
 {
     return m_scene.hasDock && distance(toWidget(m_scene.dock.point()), widgetPos) <= kHitRadiusPx;
@@ -235,8 +244,14 @@ void MapView::paintEvent(QPaintEvent *)
     }
 
     // Placement preview: green when the robot fits, red when the point would be rejected
-    const bool adding = m_tool == Tool::AddTransit || m_tool == Tool::AddOperation;
-    if (adding && m_hovering && r.contains(m_hoverWidget)) {
+    const bool adding = m_tool == Tool::AddTransit || m_tool == Tool::AddOperation || m_tool == Tool::AddWait;
+    const int convertIndex = m_hovering ? convertiblePointAt(m_hoverWidget) : -1;
+    if (convertIndex >= 0) {
+        // Conversion preview: ring around the point whose type would change.
+        p.setPen(QPen(c.ok, 3));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(toWidget(m_scene.points[convertIndex].pos), kPointRadiusPx + 5, kPointRadiusPx + 5);
+    } else if (adding && m_hovering && r.contains(m_hoverWidget)) {
         const bool safe = m_map->isSafe(toWorld(m_hoverWidget), kSafetyRadiusMm);
         const QColor col = safe ? c.ok : c.danger;
         p.setPen(QPen(col, 2));
@@ -333,11 +348,17 @@ void MapView::drawPoints(QPainter &p)
             p.drawEllipse(center, kPointRadiusPx + 6, kPointRadiusPx + 6);
         }
         const QRectF box(center - QPointF(kPointRadiusPx, kPointRadiusPx), QSizeF(2 * kPointRadiusPx, 2 * kPointRadiusPx));
-        if (w.operation) {
-            // Operation point: full circle with a white number.
+        if (w.type == PointType::Turn) {
+            // Operation 1 (turn): full circle with a white number.
             p.setPen(QPen(color, 2.5));
             p.setBrush(color);
             p.drawEllipse(box);
+            p.setPen(Qt::white);
+        } else if (w.type == PointType::Wait) {
+            // Operation 2 (wait): full rounded square with a white number.
+            p.setPen(QPen(color, 2.5));
+            p.setBrush(color);
+            p.drawRoundedRect(box, 3.5, 3.5);
             p.setPen(Qt::white);
         } else {
             // Transit point: hollow circle (white inside) with the number in the point colour.
@@ -415,9 +436,19 @@ void MapView::mouseReleaseEvent(QMouseEvent *event)
     const QPointF pos = event->position();
     switch (m_tool) {
     case Tool::AddTransit:
-    case Tool::AddOperation:
-        emit addRequested(toWorld(pos), m_tool == Tool::AddOperation);
+        emit addRequested(toWorld(pos), PointType::Transit);
         break;
+    case Tool::AddOperation:
+    case Tool::AddWait: {
+        // Tapping an existing point of another type changes it to this operation type.
+        const PointType type = m_tool == Tool::AddWait ? PointType::Wait : PointType::Turn;
+        const int index = convertiblePointAt(pos);
+        if (index >= 0)
+            emit typeChangeRequested(index, type);
+        else
+            emit addRequested(toWorld(pos), type);
+        break;
+    }
     case Tool::Remove:
         if (pointAt(pos) < 0 && dockAt(pos))
             emit dockRemoveRequested();
