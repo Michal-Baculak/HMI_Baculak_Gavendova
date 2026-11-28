@@ -103,16 +103,19 @@ QPushButton:disabled { background: @soft@; color: #8A93A0; border-style: dashed;
 QPushButton[role="primary"] { background: @primary@; color: #FFFFFF; border-color: @primary@; }
 QPushButton[role="primary"]:disabled { background: @soft@; color: #8A93A0; border-color: @border@; }
 QPushButton[role="stop"] { background: @danger@; color: #FFFFFF; border: 3px solid #7F1414; font-size: 24px;
-                           min-height: 64px; border-radius: 12px; }
+                           min-height: 46px; border-radius: 12px; }
 QPushButton[role="stop"]:pressed { background: #9E1F1F; }
 QPushButton[role="stop"][latched="true"] { background: #FFFFFF; color: @danger@; border: 4px solid @danger@; font-size: 17px; }
-QPushButton[role="tool"] { background: #FFFFFF; color: #000000; text-align: left; padding-left: 10px; min-width: 40px; }
+QPushButton[role="tool"] { background: #FFFFFF; color: #000000; text-align: left; padding: 3px 8px 3px 10px; min-width: 40px; min-height: 24px; }
+QWidget[role="plain"] { background: transparent; }
+QPushButton[role="small"] { padding: 3px 10px; min-height: 24px; }
 QPushButton[role="tool"]:checked { background: @pressed@; color: #000000; border: 3px solid @primary@; }
 QPushButton[role="tool"]:disabled { background: @soft@; color: #8A93A0; }
 QLabel[role="section"] { font-size: 12px; font-weight: bold; color: #000000; }
 QPushButton[role="pad"] { font-size: 20px; min-width: 52px; min-height: 32px; }
 QFrame[role="toppanel"] { background: @surface@; border: 2px solid @border@; border-radius: 10px; }
 QFrame[role="toppanel"] QLabel { background: transparent; }
+QLabel[role="headline"] { font-size: 15px; font-weight: bold; color: #000000; }
 QFrame[role="vsep"] { background: @border@; min-width: 2px; max-width: 2px; border: none; }
 QFrame[role="conn"] { background: @bg@; border: 1px solid @border@; border-radius: 8px; }
 QFrame[role="conn"][state="warn"] { background: #FFB000; border: 2px solid #8A5F00; }

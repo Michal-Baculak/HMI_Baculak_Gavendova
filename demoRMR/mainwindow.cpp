@@ -24,6 +24,7 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -349,11 +350,31 @@ QWidget *MainWindow::buildTopPanel()
 
 QWidget *MainWindow::buildLeftColumn()
 {
+    // The only side column: camera, mission, route editor and the fixed buttons; the map
+    // takes the rest of the width.
     auto *column = new QWidget(this);
-    column->setFixedWidth(180);
+    column->setFixedWidth(300); // wide enough for "Operation 1" / "Operation 2"
     auto *layout = new QVBoxLayout(column);
-    layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignSideColumns()
+    layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignLeftColumn()
+    layout->setSpacing(8);
     m_leftLayout = layout;
+
+    // View switch above the small view; its top is in line with the map.
+    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", column);
+    m_viewButton->setMinimumWidth(150);
+    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
+    layout->addWidget(m_viewButton, 0, Qt::AlignLeft);
+
+    // Small view: the camera, or the map after the views were swapped. 210 px normally;
+    // it may shrink when the column would otherwise be taller than the map.
+    m_sensorView = new SensorView(column);
+    auto *slot = new QWidget(column);
+    slot->setMinimumHeight(100);
+    slot->setMaximumHeight(210);
+    m_sideSlot = new QVBoxLayout(slot);
+    m_sideSlot->setContentsMargins(0, 0, 0, 0);
+    m_sideSlot->addWidget(m_sensorView);
+    layout->addWidget(slot);
 
     auto *card = makeCard(column);
     auto *c = new QVBoxLayout(card);
@@ -381,64 +402,7 @@ QWidget *MainWindow::buildLeftColumn()
         m_pages->setCurrentWidget(m_selectPage);
     });
     layout->addWidget(m_changeMapButton);
-    layout->addStretch(1);
 
-    // Bottom-left button stack from the design drawing.
-    m_stopButton = makeButton("STOP", "Safety stop: stops the robot immediately (Space / Esc)", column);
-    m_stopButton->setProperty("role", "stop");
-    connect(m_stopButton, &QPushButton::clicked, this, [this] {
-        if (m_safetyStop)
-            releaseSafetyStop();
-        else
-            engageSafetyStop("operator");
-    });
-    m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
-    connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
-    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
-    connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
-        if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
-            showToast("Stop the robot / mission before opening recordings.", true);
-            return;
-        }
-        m_replayPage->refreshList();
-        m_pages->setCurrentWidget(m_replayPage);
-    });
-    for (QPushButton *b : {m_themeButton, m_recordingsButton, m_stopButton}) {
-        b->setMinimumHeight(b == m_stopButton ? 64 : 40);
-        layout->addWidget(b);
-    }
-    return column;
-}
-
-QWidget *MainWindow::buildRightColumn()
-{
-    auto *column = new QWidget(this);
-    column->setFixedWidth(300); // wide enough for "Operation 1" / "Operation 2"
-    auto *layout = new QVBoxLayout(column);
-    layout->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignSideColumns()
-    layout->setSpacing(10);
-    m_rightLayout = layout;
-
-    // View switch above the small view; its top is in line with the map.
-    m_viewButton = makeButton("\U0001F4F7 Camera view", "Swap the large view between the map and the camera", column);
-    m_viewButton->setMinimumWidth(150);
-    connect(m_viewButton, &QPushButton::clicked, this, &MainWindow::swapViews);
-    layout->addWidget(m_viewButton, 0, Qt::AlignRight);
-
-    // Small view: the camera, or the map after the views were swapped.
-    m_sensorView = new SensorView(column);
-    auto *slot = new QWidget(column);
-    // 210 px normally; it may shrink when the route editor would otherwise not end in line
-    // with the bottom of the map.
-    slot->setMinimumHeight(140);
-    slot->setMaximumHeight(210);
-    m_sideSlot = new QVBoxLayout(slot);
-    m_sideSlot->setContentsMargins(0, 0, 0, 0);
-    m_sideSlot->addWidget(m_sensorView);
-    layout->addWidget(slot);
-
-    // The route editor sits at the bottom, in line with the bottom of the map and STOP.
-    layout->addStretch(1);
     m_routeEditor = buildRouteEditor(column);
     layout->addWidget(m_routeEditor);
 
@@ -465,6 +429,37 @@ QWidget *MainWindow::buildRightColumn()
     }
     layout->addWidget(drive);
 #endif
+    layout->addStretch(1);
+
+    // Bottom: PINK / BLUE and RECORDINGS side by side, STOP under them.
+    m_stopButton = makeButton("STOP", "Safety stop: stops the robot immediately (Space / Esc)", column);
+    m_stopButton->setProperty("role", "stop");
+    connect(m_stopButton, &QPushButton::clicked, this, [this] {
+        if (m_safetyStop)
+            releaseSafetyStop();
+        else
+            engageSafetyStop("operator");
+    });
+    m_themeButton = makeButton("PINK / BLUE", "Switch the colour design", column);
+    connect(m_themeButton, &QPushButton::clicked, this, [] { Theme::instance().setPink(!Theme::instance().isPink()); });
+    m_recordingsButton = makeButton("RECORDINGS", "Open the recordings window for playback", column);
+    connect(m_recordingsButton, &QPushButton::clicked, this, [this] {
+        if (m_mission.isActive() || std::abs(m_command.forward) > 0 || std::abs(m_command.rotation) > 0) {
+            showToast("Stop the robot / mission before opening recordings.", true);
+            return;
+        }
+        m_replayPage->refreshList();
+        m_pages->setCurrentWidget(m_replayPage);
+    });
+    auto *pair = new QHBoxLayout;
+    pair->setSpacing(10);
+    for (QPushButton *b : {m_themeButton, m_recordingsButton}) {
+        b->setMinimumHeight(36);
+        pair->addWidget(b);
+    }
+    layout->addLayout(pair);
+    m_stopButton->setMinimumHeight(52);
+    layout->addWidget(m_stopButton);
     return column;
 }
 
@@ -527,8 +522,10 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
     connect(m_clearButton, &QPushButton::clicked, this, &MainWindow::clearMission);
     auto *files = new QHBoxLayout;
     files->setSpacing(8);
-    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton})
+    for (QPushButton *b : {m_saveButton, m_loadButton, m_clearButton}) {
+        b->setProperty("role", "small"); // slimmer than normal buttons, the column is tall
         files->addWidget(b);
+    }
 
     // Four equal columns, every button spans two of them. Transit sits alone on its row,
     // above Operation 1 and aligned with its left edge.
@@ -563,7 +560,7 @@ void MainWindow::swapViews()
                              static_cast<QWidget *>(m_outcome)})
         overlay->raise();
     m_viewButton->setText(m_cameraMain ? "\U0001F5FA Map view" : "\U0001F4F7 Camera view");
-    alignSideColumns();
+    alignLeftColumn();
 }
 
 int MainWindow::mapBottomGap() const
@@ -576,24 +573,21 @@ int MainWindow::mapBottomGap() const
     return r.isEmpty() ? 0 : std::max(0, m_mapView->height() - qRound(r.bottom()));
 }
 
-void MainWindow::alignSideColumns()
+void MainWindow::alignLeftColumn()
 {
-    // Both side columns get the free space under the map as a bottom margin, so STOP
-    // (left) and the route editor (right) end where the map ends.
-    if (!m_leftLayout || !m_rightLayout)
+    // The column gets the free space under the map as a bottom margin, so STOP ends where
+    // the map ends.
+    if (!m_leftLayout)
         return; // still being built
-    const int gap = mapBottomGap();
-    for (QVBoxLayout *layout : {m_leftLayout, m_rightLayout}) {
-        // A margin counts towards the column's minimum height, so it is capped by the room
-        // the column really has; otherwise it could make the window grow, which would make
-        // the gap (and the margin) grow again.
-        const int current = layout->contentsMargins().bottom();
-        const int content = layout->minimumSize().height() - current;
-        const int room = std::max(0, layout->parentWidget()->height() - content);
-        const QMargins margins(0, 0, 0, std::min(gap, room));
-        if (layout->contentsMargins() != margins)
-            layout->setContentsMargins(margins);
-    }
+    // A margin counts towards the column's minimum height, so it is capped by the room the
+    // column really has; otherwise it could make the window grow, which would make the gap
+    // (and the margin) grow again.
+    const int current = m_leftLayout->contentsMargins().bottom();
+    const int content = m_leftLayout->minimumSize().height() - current;
+    const int room = std::max(0, m_leftLayout->parentWidget()->height() - content);
+    const QMargins margins(0, 0, 0, std::min(mapBottomGap(), room));
+    if (m_leftLayout->contentsMargins() != margins)
+        m_leftLayout->setContentsMargins(margins);
 }
 
 void MainWindow::fitWindowToMap()
@@ -605,6 +599,18 @@ void MainWindow::fitWindowToMap()
     const int gap = mapBottomGap();
     if (gap > 0)
         resize(width(), height() - gap);
+    // The side column may need more height than the map has, so the window cannot get that
+    // short: then it gets wider instead, and the map (limited by the width) grows down to
+    // where the column ends. Checked after the layout has applied the new size.
+    QTimer::singleShot(0, this, [this] {
+        const int rest = mapBottomGap();
+        const QRectF r = m_mapView->mapRect();
+        if (rest <= 0 || r.isEmpty() || isMaximized() || isFullScreen())
+            return;
+        const int extra = qRound(rest * r.width() / r.height());
+        const int maxWidth = screen() ? screen()->availableGeometry().width() : width() + extra;
+        resize(std::min(width() + extra, maxWidth), height());
+    });
 }
 
 void MainWindow::buildOperatorPage()
@@ -617,7 +623,7 @@ void MainWindow::buildOperatorPage()
     connect(m_mapView, &MapView::typeChangeRequested, this, &MainWindow::setPointType);
     connect(m_mapView, &MapView::moveRequested, this, &MainWindow::movePoint);
     connect(m_mapView, &MapView::dockRemoveRequested, this, &MainWindow::removeDock);
-    connect(m_mapView, &MapView::mapRectChanged, this, &MainWindow::alignSideColumns);
+    connect(m_mapView, &MapView::mapRectChanged, this, &MainWindow::alignLeftColumn);
     // Set pose / Set dock are one-shot tools.
     connect(m_mapView, &MapView::poseRequested, this, [this](const Pose &pose) {
         clearTool();
@@ -650,9 +656,9 @@ void MainWindow::buildOperatorPage()
     m_mainArea->setContentsMargins(0, 0, 0, 0);
 
     auto *body = new QHBoxLayout;
+    body->setSpacing(12);
     body->addWidget(buildLeftColumn());
     body->addLayout(m_mainArea, 1);
-    body->addWidget(buildRightColumn());
 
     auto *layout = new QVBoxLayout(m_operatorPage);
     layout->setContentsMargins(10, 8, 10, 10);

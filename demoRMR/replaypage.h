@@ -44,8 +44,9 @@ private:
     QListWidget *m_list;
     MapView *m_mapView;
     SensorView *m_camera;
-    QVBoxLayout *m_largeSlot;   // centre: the map, or the camera after a swap
-    QVBoxLayout *m_smallSlot;   // right column: the camera, or the map after a swap
+    QVBoxLayout *m_largeSlot;   // right: the map, or the camera after a swap
+    QVBoxLayout *m_smallSlot;   // left column: the camera, or the map after a swap
+    QVBoxLayout *m_column;      // left column, bottom aligned with the map
     bool m_cameraMain = false;
     QPushButton *m_viewButton;
     QLabel *m_title;
@@ -62,6 +63,7 @@ private:
     void openRecording(const QString &directory);
     void chooseFolder();
     void swapViews();
+    void alignColumn();
     void togglePlay();
     void seek(qint64 t);
     void advance();

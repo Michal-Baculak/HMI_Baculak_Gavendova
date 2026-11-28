@@ -60,8 +60,7 @@ private:
     OutcomeOverlay *m_outcome = nullptr;
     QGridLayout *m_mainArea = nullptr;   // large view (map or camera) with overlays
     QVBoxLayout *m_sideSlot = nullptr;   // small view in the right column
-    QVBoxLayout *m_leftLayout = nullptr;  // left column (mission, STOP), bottom aligned with the map
-    QVBoxLayout *m_rightLayout = nullptr; // right column (camera, route editor), bottom aligned too
+    QVBoxLayout *m_leftLayout = nullptr;  // the side column, bottom aligned with the map
     // Shown only while connected
     QFrame *m_missionCard = nullptr;
     QWidget *m_routeEditor = nullptr;
@@ -154,13 +153,12 @@ private:
     void buildSelectPage();
     void buildOperatorPage();
     QWidget *buildLeftColumn();
-    QWidget *buildRightColumn();
     QWidget *buildTopPanel();
     QWidget *buildConnectionBox();
     QWidget *buildRouteEditor(QWidget *parent);
     void swapViews();
     int mapBottomGap() const;
-    void alignSideColumns();
+    void alignLeftColumn();
     void fitWindowToMap();
 
     // ---- map and mission editing

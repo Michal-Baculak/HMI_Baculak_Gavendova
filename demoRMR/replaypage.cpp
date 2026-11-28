@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -87,13 +88,10 @@ protected:
 ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWidget *parent)
     : QWidget(parent), m_recordingsDir(recordingsDir), m_mapsDir(mapsDir)
 {
-    auto *back = makeButton("←  Back to map", this);
+    auto *back = makeButton("←  Back", this);
     m_title = new QLabel("Select a recording", this);
-    m_title->setProperty("role", "title");
 
     m_list = new QListWidget(this);
-    m_list->setMinimumWidth(190);
-    m_list->setMaximumWidth(260);
     m_list->setIconSize(QSize(20, 20));
     m_list->setItemDelegate(new BadgeAfterNameDelegate(m_list));
     auto *folder = makeButton("\U0001F4C1  Open folder…", this);
@@ -108,6 +106,7 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
 
     // Playback state: time, battery (symbol) and the ball.
     m_info = new QWidget(this);
+    m_info->setProperty("role", "plain"); // no own background inside its card
     auto *infoGrid = new QGridLayout(m_info);
     infoGrid->setContentsMargins(0, 4, 0, 0);
     infoGrid->setHorizontalSpacing(14);
@@ -145,39 +144,65 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
         m_speed->addItem(QString("%1×").arg(s), s);
     m_speed->setCurrentIndex(2);
 
-    auto *header = new QHBoxLayout;
+    // Top panel framed like the one on the operator page: back button and recording name.
+    auto *headerPanel = new QFrame(this);
+    headerPanel->setProperty("role", "toppanel");
+    auto *header = new QHBoxLayout(headerPanel);
+    header->setContentsMargins(8, 6, 8, 6);
     header->addWidget(back);
     header->addSpacing(12);
     header->addWidget(m_title, 1);
-    header->addWidget(m_viewButton);
+    m_title->setProperty("role", "headline");
 
-    auto *left = new QVBoxLayout;
-    auto *listTitle = new QLabel("Recordings", this);
-    listTitle->setProperty("role", "title");
-    left->addWidget(listTitle);
-    left->addWidget(m_list, 1);
-    left->addWidget(folder);
+    // One column on the left (as on the operator page): view switch, camera, the list of
+    // recordings (it takes the free height) and the playback state. The map takes the rest.
+    auto *column = new QWidget(this);
+    column->setFixedWidth(300);
+    m_column = new QVBoxLayout(column);
+    m_column->setContentsMargins(0, 0, 0, 0); // the bottom margin is set by alignColumn()
+    m_column->setSpacing(10);
+    m_column->addWidget(m_viewButton, 0, Qt::AlignLeft);
 
-    // Small view slot (camera, or the map after a swap) with a fixed 4:3 size.
-    auto *smallView = new QWidget(this);
-    smallView->setFixedSize(300, 225);
+    // Small view slot: the camera, or the map after a swap.
+    auto *smallView = new QWidget(column);
+    smallView->setMinimumHeight(120);
+    smallView->setMaximumHeight(210);
     m_smallSlot = new QVBoxLayout(smallView);
     m_smallSlot->setContentsMargins(0, 0, 0, 0);
     m_smallSlot->addWidget(m_camera);
+    m_column->addWidget(smallView);
 
-    auto *right = new QVBoxLayout;
-    right->addWidget(smallView);
-    right->addWidget(m_info);
-    right->addWidget(m_infoHint, 1);
+    auto makeCard = [column] {
+        auto *card = new QFrame(column);
+        card->setProperty("role", "card");
+        return card;
+    };
+    auto *listCard = makeCard();
+    auto *listLayout = new QVBoxLayout(listCard);
+    listLayout->setContentsMargins(10, 10, 10, 10);
+    auto *listTitle = new QLabel("RECORDINGS", listCard);
+    listTitle->setProperty("role", "title");
+    listLayout->addWidget(listTitle);
+    listLayout->addWidget(m_list, 1);
+    listLayout->addWidget(folder);
+    m_column->addWidget(listCard, 1);
+
+    auto *infoCard = makeCard();
+    auto *infoLayout = new QVBoxLayout(infoCard);
+    infoLayout->setContentsMargins(10, 8, 10, 10);
+    infoLayout->addWidget(m_info);
+    infoLayout->addWidget(m_infoHint);
+    m_column->addWidget(infoCard);
 
     m_largeSlot = new QVBoxLayout;
     m_largeSlot->setContentsMargins(0, 0, 0, 0);
     m_largeSlot->addWidget(m_mapView);
 
     auto *body = new QHBoxLayout;
-    body->addLayout(left);
+    body->setSpacing(12);
+    body->addWidget(column);
     body->addLayout(m_largeSlot, 1);
-    body->addLayout(right);
+    connect(m_mapView, &MapView::mapRectChanged, this, &ReplayPage::alignColumn);
 
     auto *timeline = new QHBoxLayout;
     timeline->addWidget(m_slider, 1);
@@ -195,7 +220,7 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     controls->addStretch(1);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addLayout(header);
+    layout->addWidget(headerPanel);
     layout->addLayout(body, 1);
     layout->addLayout(timeline);
     layout->addLayout(controls);
@@ -238,12 +263,14 @@ void ReplayPage::refreshList()
         const Recording::Outcome outcome = Recording::outcomeOf(info.absoluteFilePath());
         item->setIcon(outcomeIcon(outcome));
         item->setToolTip(outcomeText(outcome));
-        if (info.absoluteFilePath() == m_recording.directory())
-            m_list->setCurrentItem(item);
     }
-    if (m_list->count() == 0)
-        m_list->addItem("(no recordings yet)");
     m_list->blockSignals(false);
+    if (m_list->count() == 0) {
+        m_list->addItem("(no recordings yet)");
+        return;
+    }
+    // The window always opens with the latest recording (first in the list) loaded.
+    m_list->setCurrentRow(0);
 }
 
 void ReplayPage::chooseFolder()
@@ -289,6 +316,26 @@ void ReplayPage::swapViews()
     m_largeSlot->addWidget(toLarge);
     m_smallSlot->addWidget(toSmall);
     m_viewButton->setText(m_cameraMain ? "\U0001F5FA Map view" : "\U0001F4F7 Camera view");
+    alignColumn();
+}
+
+void ReplayPage::alignColumn()
+{
+    // The column ends where the map ends (the map keeps its aspect ratio and is anchored to
+    // the top). The margin is capped by the room the column has, so it never makes the
+    // window grow. The camera fills the whole large view, so no margin then.
+    int gap = 0;
+    if (!m_cameraMain) {
+        const QRectF r = m_mapView->mapRect();
+        if (!r.isEmpty())
+            gap = std::max(0, m_mapView->height() - qRound(r.bottom()));
+    }
+    const int current = m_column->contentsMargins().bottom();
+    const int content = m_column->minimumSize().height() - current;
+    const int room = std::max(0, m_column->parentWidget()->height() - content);
+    const QMargins margins(0, 0, 0, std::min(gap, room));
+    if (m_column->contentsMargins() != margins)
+        m_column->setContentsMargins(margins);
 }
 
 void ReplayPage::togglePlay()
