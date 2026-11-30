@@ -83,7 +83,7 @@ Prechody medzi oknami:
 
 ## 4. Okno pripojenia
 
-![Okno pripojenia](assets/manual/okno_pripojenie.png)
+<img src="assets/manual/okno_pripojenie.png" alt="Okno pripojenia" width="640">
 
 | Č. | Prvok | Popis |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ Po stlačení **Connect** sa okno pripojenia skryje a otvorí sa hlavné okno.
 
 Po odpojení (tlačidlo **Disconnect**) sa vrátite do tohto okna. Stavový panel zobrazí oranžové hlásenie *„Disconnected from [IP]“*:
 
-![Okno pripojenia po odpojení](assets/manual/okno_pripojenie_odpojene.png)
+<img src="assets/manual/okno_pripojenie_odpojene.png" alt="Okno pripojenia po odpojení" width="640">
 
 Počas jedného behu aplikácie sa dá pripájať iba na **jednu IP adresu**. Opätovné pripojenie na tú istú adresu funguje. Pri pokuse o pripojenie na inú adresu sa zobrazí hlásenie *„Restart the application to connect to a different robot address.“*, a aplikáciu treba reštartovať.
 
@@ -118,7 +118,7 @@ Počas jedného behu aplikácie sa dá pripájať iba na **jednu IP adresu**. Op
 
 Hlavné okno ukazuje okolie robota zhora a obsahuje hlavné ovládacie prvky. 
 
-![Hlavné okno](assets/manual/okno_hlavne.png)
+<img src="assets/manual/okno_hlavne.png" alt="Hlavné okno" width="640">
 
 | Č. | Prvok | Popis |
 | --- | --- | --- |
@@ -139,21 +139,21 @@ Hlavné okno ukazuje okolie robota zhora a obsahuje hlavné ovládacie prvky.
 
 Po stlačení **STOP** sa tlačidlo zmení na zelené **▶ START** a stavový riadok zobrazí *„Stopped – press START“*. Pruhy gest sú prázdne, pretože gestá sú zablokované.
 
-![Hlavné okno pri aktívnom STOP-e](assets/manual/okno_hlavne_stop.png)
+<img src="assets/manual/okno_hlavne_stop.png" alt="Hlavné okno pri aktívnom STOP-e" width="640">
 
 ### Hlavné okno pri strate komunikácie
 
 Ak z robota prestanú prichádzať dáta, aplikácia automaticky aktivuje STOP. Stavový riadok sa zmení na červené *„○ No data: [IP]“*, nad plochou sa zobrazí *„⚠ DATA OUTDATED – communication lost“* a posledné známe dáta vyblednú. Tlačidlo **START** je neaktívne (sivé, s prerušovaným okrajom), kým sa komunikácia neobnoví.
 
 
-![Hlavné okno pri strate komunikácie](assets/manual/okno_hlavne_strata_spojenia.png)
+<img src="assets/manual/okno_hlavne_strata_spojenia.png" alt="Hlavné okno pri strate komunikácie" width="640">
 
 
 ## 6. Okno kamery
 
 Okno kamery zobrazuje obraz z kamery robota cez celú plochu. Do obrazu sú vkreslené informácie z LiDAR-u a z riadenia. Do tohto okna sa prepnete tlačidlom **Camera** v hlavnom okne.
 
-![Okno kamery](assets/manual/okno_kamera.png)
+<img src="assets/manual/okno_kamera.png" alt="Okno kamery" width="640">
 
 | Č. | Prvok | Popis |
 | --- | --- | --- |
@@ -215,7 +215,7 @@ Prerušované čiary vo farbe robota (modré alebo ružové podľa režimu) ukaz
 - Ak ešte neprišiel žiadny obraz, v strede je text *„No camera image yet“*.
 - Ak obraz neprišiel viac ako 2 s, posledný snímok sa stmaví a zobrazí sa *„⚠ Camera signal lost – showing last frame“*:
 
-![Okno kamery pri strate komunikácie](assets/manual/okno_kamera_strata_spojenia.png)
+<img src="assets/manual/okno_kamera_strata_spojenia.png" alt="Okno kamery pri strate komunikácie" width="640">
 
 
 ## 7. Riadenie gestami
@@ -344,7 +344,7 @@ Tlačidlo **Pink / Blue mode** je vo všetkých troch oknách a prepína medzi *
 | --- | --- |
 | ![Hlavné okno – modrý režim](assets/manual/okno_hlavne.png) | ![Hlavné okno – ružový režim](assets/manual/okno_hlavne_ruzovy_rezim.png) |
 
-![Okno kamery v ružovom režime](assets/manual/okno_kamera_ruzovy_rezim.png)
+<img src="assets/manual/okno_kamera_ruzovy_rezim.png" alt="Okno kamery v ružovom režime" width="640">
 
 **Veľkosť okna:** okná sa dajú ľubovoľne zväčšovať a zmenšovať. Rozhranie tak zostane použiteľné aj na menšej obrazovke.
 
