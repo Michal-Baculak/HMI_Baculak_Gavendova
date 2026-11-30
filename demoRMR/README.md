@@ -56,12 +56,18 @@ mission map (LiDAR does not match the map), robot off the planned route.
 
 `balldetector.h` defines a `BallDetector` interface; `createBallDetector()` returns the current
 implementation, so a YOLO detector (e.g. an ONNX model through `cv::dnn`) can replace it without
-touching the rest of the HMI. The current `HoughBallDetector` runs in the camera thread about 6× per
-second: the frame is downscaled to 320 px, `cv::HoughCircles` runs on the blurred grey image and on
-the saturation channel (an orange ball is as bright as the grey floor), and a
-circle is accepted only if at least 70 % of its outline lies on Canny edges (a corner or a wall
-segment gives only partial support), its colour differs enough from a ring around it, and it is not
-cut by the image border. Bearing comes from the image column and a 60°
+touching the rest of the HMI. The current `ColourBallDetector` runs in the camera thread about 6×
+per second. It looks for the ball by colour: red (the lab ball, HSV hue 165–180 / 0–8, S ≥ 110,
+V ≥ 50) or green (the simulator's ball, hue 45–80); the ranges are in `kBallColours`. The frame is
+downscaled to 320 px, the colour mask is cleaned (the dark pattern on the ball is closed), and a
+circle is fitted to the outline of every region, leaving out the parts on the image border. A
+region counts as the ball when the outline fits the circle well (RMS error ≤ 8 % of the radius),
+fills the part of the circle inside the image (≥ 60 %) and shows at least 35 % of the ball. So a
+ball cut by the image edge is still found, with its full size, while the red fire extinguisher,
+labels, other robots and floor marks are rejected. Checked offline on all recorded frames (lab
+30 Nov, simulator 25–28 Nov): the ball was found whenever more than a sliver of it was visible, with
+no detection anywhere else. Sightings that would place the ball outside the map are ignored.
+Bearing comes from the image column and a 60°
 horizontal field of view (`kCameraFovDeg`). Depth is the LiDAR return in that direction; if that is
 more than twice the distance the ball's size in the image allows (ball below the scan plane), the
 size estimate is used (ball radius 11 cm, `kBallRadiusMm` in `mainwindow.cpp`). Three consistent sightings in a row are needed; later sightings refine

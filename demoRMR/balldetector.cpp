@@ -4,107 +4,126 @@
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 constexpr int kWorkWidth = 320;         // frames are downscaled to this width first
-constexpr double kCannyHigh = 100.0;    // HoughCircles param1
-constexpr double kAccumulator = 20.0;   // HoughCircles param2: lower = more (weaker) circles
-constexpr int kMinRadiusPx = 4;         // in the downscaled image
-constexpr double kMinContrast = 45.0;   // colour distance ball <-> surroundings (BGR, 0..441)
-constexpr double kMinEdgeSupport = 0.7; // share of the circle outline lying on image edges
+constexpr double kMinAreaPx = 40.0;     // region area in the downscaled image
+constexpr double kMaxFitError = 0.08;   // RMS distance of the outline from the circle / radius
+constexpr double kMinVisible = 0.35;    // region area / full circle area (ball may be cut by the edge)
+constexpr double kMinFill = 0.6;        // region area / part of the circle that lies inside the image
 constexpr double kPi = 3.14159265358979323846;
 
-// Mean colour inside the circle (inner 70 %) and in a ring around it.
-bool circleContrast(const cv::Mat &bgr, cv::Point2f c, float r, double *contrast)
+struct HueRange
 {
-    cv::Mat inner = cv::Mat::zeros(bgr.size(), CV_8U);
-    cv::Mat ring = cv::Mat::zeros(bgr.size(), CV_8U);
-    cv::circle(inner, c, std::max(1, int(r * 0.7f)), 255, cv::FILLED);
-    cv::circle(ring, c, int(r * 1.6f), 255, cv::FILLED);
-    cv::circle(ring, c, int(r * 1.15f), 0, cv::FILLED);
-    if (cv::countNonZero(inner) < 5 || cv::countNonZero(ring) < 10)
-        return false;
-    const cv::Scalar in = cv::mean(bgr, inner);
-    const cv::Scalar out = cv::mean(bgr, ring);
-    *contrast = std::sqrt(std::pow(in[0] - out[0], 2) + std::pow(in[1] - out[1], 2) + std::pow(in[2] - out[2], 2));
-    return true;
-}
-// Share of points on the circle outline that lie on an edge. A real ball has an edge
-// all around; Hough also fires on corners where only parts of the outline are edges.
-double edgeSupport(const cv::Mat &edges, cv::Point2f c, float r)
+    int hueMin, hueMax; // OpenCV hue, 0..180
+    int satMin, valMin;
+};
+// Ball colours. Red wraps around hue 0, so it is two ranges that are searched together.
+// Measured: lab ball H 170..180 / 0..5, S 150..180, V 90..110; simulator ball H 60, S 194.
+const std::vector<std::vector<HueRange>> kBallColours = {
+    {{0, 8, 110, 50}, {165, 180, 110, 50}}, // red
+    {{45, 80, 120, 60}},                    // green
+};
+
+// Least-squares circle through points (x^2 + y^2 + D x + E y + F = 0).
+bool fitCircle(const std::vector<cv::Point> &points, cv::Point2d *center, double *radius, double *rmsError)
 {
-    constexpr int kSamples = 48;
-    int hits = 0;
-    for (int i = 0; i < kSamples; ++i) {
-        const double a = 2.0 * kPi * i / kSamples;
-        const int x = cvRound(c.x + r * std::cos(a));
-        const int y = cvRound(c.y + r * std::sin(a));
-        if (x >= 0 && y >= 0 && x < edges.cols && y < edges.rows && edges.at<uchar>(y, x))
-            ++hits;
+    cv::Mat a(int(points.size()), 3, CV_64F), b(int(points.size()), 1, CV_64F);
+    for (int i = 0; i < int(points.size()); ++i) {
+        const double x = points[i].x, y = points[i].y;
+        a.at<double>(i, 0) = x;
+        a.at<double>(i, 1) = y;
+        a.at<double>(i, 2) = 1.0;
+        b.at<double>(i, 0) = -(x * x + y * y);
     }
-    return double(hits) / kSamples;
+    cv::Mat s;
+    if (!cv::solve(a, b, s, cv::DECOMP_SVD))
+        return false;
+    const double cx = -s.at<double>(0) / 2.0, cy = -s.at<double>(1) / 2.0;
+    const double r2 = cx * cx + cy * cy - s.at<double>(2);
+    if (r2 <= 0.0)
+        return false;
+    const double r = std::sqrt(r2);
+    double sum = 0.0;
+    for (const cv::Point &p : points) {
+        const double d = std::hypot(p.x - cx, p.y - cy) - r;
+        sum += d * d;
+    }
+    *center = {cx, cy};
+    *radius = r;
+    *rmsError = std::sqrt(sum / points.size());
+    return true;
 }
 } // namespace
 
 std::unique_ptr<BallDetector> createBallDetector()
 {
-    return std::make_unique<HoughBallDetector>();
+    return std::make_unique<ColourBallDetector>();
 }
 
-BallSighting HoughBallDetector::detect(const cv::Mat &bgr)
+BallSighting ColourBallDetector::detect(const cv::Mat &bgr)
 {
     BallSighting result;
     if (bgr.empty() || bgr.type() != CV_8UC3)
         return result;
 
     const double scale = bgr.cols > kWorkWidth ? double(kWorkWidth) / bgr.cols : 1.0;
-    cv::Mat small, gray, hsv;
+    cv::Mat small, hsv;
     cv::resize(bgr, small, cv::Size(), scale, scale, cv::INTER_AREA);
-    cv::cvtColor(small, gray, cv::COLOR_BGR2GRAY);
+    cv::GaussianBlur(small, small, cv::Size(5, 5), 0);
     cv::cvtColor(small, hsv, cv::COLOR_BGR2HSV);
-    cv::Mat saturation;
-    cv::extractChannel(hsv, saturation, 1);
-    cv::medianBlur(gray, gray, 5);
-    cv::medianBlur(saturation, saturation, 5);
+    const int w = small.cols, h = small.rows;
 
-    double bestScore = 0.0;
-    cv::Point2f bestCenter;
-    float bestRadius = 0.0f;
-    // Brightness alone misses balls as bright as the floor (an orange ball on grey),
-    // so the transform also runs on the saturation channel.
-    for (const cv::Mat &channel : {gray, saturation}) {
-        // Edges as HoughCircles sees them (Canny with param1), widened by a pixel.
-        cv::Mat edges;
-        cv::Canny(channel, edges, kCannyHigh / 2.0, kCannyHigh);
-        cv::dilate(edges, edges, cv::Mat(), cv::Point(-1, -1), 1);
+    double bestArea = 0.0;
+    cv::Point2d bestCenter;
+    double bestRadius = 0.0;
+    for (const auto &colour : kBallColours) {
+        cv::Mat mask = cv::Mat::zeros(small.size(), CV_8U), part;
+        for (const HueRange &r : colour) {
+            cv::inRange(hsv, cv::Scalar(r.hueMin, r.satMin, r.valMin), cv::Scalar(r.hueMax, 255, 255), part);
+            mask |= part;
+        }
+        // Remove speckles, then close the dark pattern patches on the ball.
+        cv::morphologyEx(mask, mask, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_ELLIPSE, {3, 3}));
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, cv::getStructuringElement(cv::MORPH_ELLIPSE, {9, 9}));
 
-        std::vector<cv::Vec3f> circles;
-        cv::HoughCircles(channel, circles, cv::HOUGH_GRADIENT, 1.2, small.rows / 6.0, kCannyHigh, kAccumulator,
-                         kMinRadiusPx, small.rows / 3);
-        for (const cv::Vec3f &c : circles) {
-            const cv::Point2f center(c[0], c[1]);
-            const float radius = c[2];
-            // A circle cut by the image border cannot be verified.
-            if (center.x - radius < 1 || center.y - radius < 1 || center.x + radius > small.cols - 1
-                || center.y + radius > small.rows - 1)
+        std::vector<std::vector<cv::Point>> contours;
+        cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
+        for (const auto &contour : contours) {
+            std::vector<cv::Point> hull;
+            cv::convexHull(contour, hull);
+            const double area = cv::contourArea(hull);
+            if (area < kMinAreaPx || area <= bestArea)
                 continue;
-            double contrast = 0.0;
-            if (!circleContrast(small, center, radius, &contrast) || contrast < kMinContrast)
+            // Outline points on the image border are where the image ends, not the ball.
+            std::vector<cv::Point> outline;
+            for (const cv::Point &p : contour)
+                if (p.x > 1 && p.y > 1 && p.x < w - 2 && p.y < h - 2)
+                    outline.push_back(p);
+            if (outline.size() < 10)
                 continue;
-            if (edgeSupport(edges, center, radius) < kMinEdgeSupport)
+            cv::Point2d center;
+            double radius = 0.0, error = 0.0;
+            if (!fitCircle(outline, &center, &radius, &error))
                 continue;
-            const double score = contrast * radius;
-            if (score > bestScore) {
-                bestScore = score;
-                bestCenter = center;
-                bestRadius = radius;
-            }
+            if (radius < 4.0 || radius > 0.9 * h || error > kMaxFitError * radius)
+                continue;
+            // The region must fill the part of the circle that is inside the image, and
+            // enough of the ball must be visible for the fit to be trusted.
+            cv::Mat circle = cv::Mat::zeros(small.size(), CV_8U);
+            cv::circle(circle, cv::Point(cvRound(center.x), cvRound(center.y)), cvRound(radius), 255, cv::FILLED);
+            const int inside = cv::countNonZero(circle);
+            if (inside == 0 || area / inside < kMinFill || area / (kPi * radius * radius) < kMinVisible)
+                continue;
+            bestArea = area;
+            bestCenter = center;
+            bestRadius = radius;
         }
     }
-    if (bestScore <= 0.0)
+    if (bestArea <= 0.0)
         return result;
 
-    const double w = small.cols, h = small.rows;
     // Pinhole model: focal length in pixels from the horizontal field of view.
     const double focal = (w / 2.0) / std::tan(kCameraFovDeg * kPi / 360.0);
     result.found = true;

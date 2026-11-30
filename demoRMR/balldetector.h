@@ -6,7 +6,8 @@
 #include <memory>
 
 // One camera frame checked for the ball. The image box is normalized (0..1) so it
-// can be drawn on any scaled copy of the frame.
+// can be drawn on any scaled copy of the frame; it may reach past the image edge
+// when only part of the ball is visible.
 struct BallSighting
 {
     bool found = false;
@@ -32,9 +33,11 @@ public:
     virtual BallSighting detect(const cv::Mat &bgr) = 0;
 };
 
-// Hough circle transform on the grey image; every circle is verified by its colour
-// contrast to the surroundings, so wall corners and edges are not taken for a ball.
-class HoughBallDetector : public BallDetector
+// Finds the ball by its colour: red (the lab ball) or green (the simulator's ball).
+// A circle is fitted to the outline of each coloured region, so a ball cut by the
+// image edge is still found with its full size; regions that are not round (the red
+// fire extinguisher, labels, floor marks) do not fit a circle and are rejected.
+class ColourBallDetector : public BallDetector
 {
 public:
     BallSighting detect(const cv::Mat &bgr) override;

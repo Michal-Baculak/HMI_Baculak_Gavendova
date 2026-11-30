@@ -1076,6 +1076,9 @@ void MainWindow::onBallSighting(const BallSighting &sighting)
         return;
     const double heading = m_pose.theta + sighting.bearingRad;
     const QPointF position = m_pose.point() + QPointF(std::cos(heading), std::sin(heading)) * range;
+    // A ball outside the map cannot be real (a misdetection or a wrong range): ignore it.
+    if (!m_map.worldBounds().contains(position))
+        return;
 
     // A detection counts after a few consistent sightings in a row.
     if (!m_lastSighting.isValid() || m_lastSighting.elapsed() > 1000
