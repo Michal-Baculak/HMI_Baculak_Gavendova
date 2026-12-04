@@ -156,11 +156,6 @@ int MapView::convertiblePointAt(const QPointF &widgetPos) const
     return index >= 0 && m_scene.points[index].type != toolType ? index : -1;
 }
 
-bool MapView::dockAt(const QPointF &widgetPos) const
-{
-    return m_scene.hasDock && distance(toWidget(m_scene.dock.point()), widgetPos) <= kHitRadiusPx;
-}
-
 void MapView::paintEvent(QPaintEvent *)
 {
     const ThemeColors &c = Theme::instance().colors();
@@ -185,19 +180,6 @@ void MapView::paintEvent(QPaintEvent *)
     p.drawImage(r, m_unsafeImage);
     p.drawImage(r, m_map->wallImage());
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    if (m_scene.hasDock) {
-        const QPointF d = toWidget(m_scene.dock.point());
-        p.setPen(QPen(c.ok, 2));
-        p.setBrush(QColor(30, 123, 52, 40));
-        p.drawRoundedRect(QRectF(d - QPointF(16, 16), QSizeF(32, 32)), 5, 5);
-        p.setPen(c.ok);
-        QFont f = font();
-        f.setBold(true);
-        f.setPixelSize(11);
-        p.setFont(f);
-        p.drawText(QRectF(d - QPointF(30, 32), QSizeF(60, 14)), Qt::AlignCenter, "DOCK");
-    }
 
     // Trail of the robot
     if (m_scene.trail.size() > 1) {
@@ -261,8 +243,7 @@ void MapView::paintEvent(QPaintEvent *)
     }
 
     if (m_settingPose) {
-        const QColor col = m_tool == Tool::SetDock ? c.ok : c.primary;
-        p.setPen(QPen(col, 3));
+        p.setPen(QPen(c.primary, 3));
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(m_poseStart, kRobotRadiusMm * pixelsPerMm(), kRobotRadiusMm * pixelsPerMm());
         p.drawLine(m_poseStart, m_poseEnd);
@@ -411,7 +392,7 @@ void MapView::mousePressEvent(QMouseEvent *event)
             setCursor(Qt::ClosedHandCursor);
         else
             emit moveRequested(-1, toWorld(pos));
-    } else if (m_tool == Tool::SetPose || m_tool == Tool::SetDock) {
+    } else if (m_tool == Tool::SetPose) {
         m_settingPose = true;
         m_poseStart = m_poseEnd = pos;
     }
@@ -450,10 +431,7 @@ void MapView::mouseReleaseEvent(QMouseEvent *event)
         break;
     }
     case Tool::Remove:
-        if (pointAt(pos) < 0 && dockAt(pos))
-            emit dockRemoveRequested();
-        else
-            emit removeRequested(pointAt(pos));
+        emit removeRequested(pointAt(pos));
         break;
     case Tool::Move:
         if (m_dragIndex >= 0) {
@@ -464,18 +442,13 @@ void MapView::mouseReleaseEvent(QMouseEvent *event)
         }
         break;
     case Tool::SetPose:
-    case Tool::SetDock:
         if (m_settingPose) {
             m_settingPose = false;
             const QPointF start = toWorld(m_poseStart);
             const QPointF end = toWorld(pos);
             // A drag gives the heading; a plain tap keeps heading 0 (pointing right).
             const double theta = distance(start, end) > 50.0 ? std::atan2(end.y() - start.y(), end.x() - start.x()) : 0.0;
-            const Pose pose{start.x(), start.y(), theta};
-            if (m_tool == Tool::SetPose)
-                emit poseRequested(pose);
-            else
-                emit dockRequested(pose);
+            emit poseRequested(Pose{start.x(), start.y(), theta});
         }
         break;
     case Tool::None:

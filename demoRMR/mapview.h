@@ -19,7 +19,7 @@ class MapView : public QWidget
     Q_OBJECT
 public:
     // AddOperation places Operation 1 (turn) points, AddWait places Operation 2 (wait) points.
-    enum class Tool { None, AddTransit, AddOperation, AddWait, Remove, Move, SetPose, SetDock };
+    enum class Tool { None, AddTransit, AddOperation, AddWait, Remove, Move, SetPose };
 
     struct Scene
     {
@@ -35,8 +35,6 @@ public:
         QVector<QPointF> collisions;   // where a route leg hits a wall
         QVector<int> blockedLegs;
         QVector<QPointF> obstacles;    // unmapped obstacles, drawn as blinking warnings
-        bool hasDock = false;
-        Pose dock;
         QVector<QPointF> balls;        // found objects, drawn as full red circles
     };
 
@@ -61,10 +59,8 @@ signals:
     void removeRequested(int index);              // -1: nothing under the finger
     // An operation tool tapped on an existing point of another type: change it to 'type'.
     void typeChangeRequested(int index, PointType type);
-    void dockRemoveRequested();                   // Remove tool tapped on the dock
     void moveRequested(int index, const QPointF &world);
     void poseRequested(const Pose &pose);
-    void dockRequested(const Pose &pose);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -97,7 +93,6 @@ private:
     int pointAt(const QPointF &widgetPos) const;
     // Point under the finger that the active operation tool would convert, otherwise -1.
     int convertiblePointAt(const QPointF &widgetPos) const;
-    bool dockAt(const QPointF &widgetPos) const;
     void buildUnsafeImage();
     void drawRoute(QPainter &p);
     void drawPoints(QPainter &p);

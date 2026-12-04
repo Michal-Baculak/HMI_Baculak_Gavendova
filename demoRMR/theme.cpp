@@ -137,9 +137,10 @@ QProgressBar::chunk { background: @progress@; border-radius: 5px; }
 QListWidget { background: #FFFFFF; border: 1px solid @border@; border-radius: 8px; }
 QListWidget::item { padding: 8px; }
 QListWidget::item:selected { background: @primary@; color: #FFFFFF; }
+QSlider:horizontal { min-height: 28px; }
 QSlider::groove:horizontal { height: 8px; background: @soft@; border-radius: 4px; }
 QSlider::sub-page:horizontal { background: @danger@; border-radius: 4px; }
-QSlider::handle:horizontal { background: @danger@; width: 22px; margin: -8px 0; border-radius: 11px; }
+QSlider::handle:horizontal { background: @danger@; width: 22px; height: 22px; margin: -7px 0; border-radius: 11px; }
 QComboBox { background: #FFFFFF; border: 2px solid @border@; border-radius: 8px; padding: 4px 8px; min-height: 32px; }
 QCheckBox { background: transparent; spacing: 8px; }
 QCheckBox::indicator { width: 22px; height: 22px; }

@@ -80,9 +80,7 @@ private:
     QLabel *m_missionLabel = nullptr;
     QProgressBar *m_progress = nullptr;
     QPushButton *m_startButton = nullptr;
-    QPushButton *m_pauseButton = nullptr;
     QPushButton *m_abortButton = nullptr;
-    QPushButton *m_dockButton = nullptr;
     QLabel *m_ballLabel = nullptr;
     QPushButton *m_saveButton = nullptr;
     QPushButton *m_loadButton = nullptr;
@@ -92,15 +90,10 @@ private:
     // ---- model
     MapGrid m_map;
     QVector<Waypoint> m_points;
-    QVector<Waypoint> m_lastRoute; // points of the last completed mission, for Return to dock
     RouteCheck m_route;
-    bool m_hasDock = false;
-    Pose m_dock;
 
     robot m_robot;
     MissionController m_mission;
-    bool m_missionIsDocking = false;
-    bool m_atDock = false;   // the last finished run was a successful return to dock
     Recorder m_recorder;      // records every mission, from its start to its end
 
     // ---- live data
@@ -182,18 +175,16 @@ private:
     void onLidar(const LaserMeasurement &measurement);
     void onCameraFrame(const QImage &frame);
     void setLocalization(const Pose &pose);
-    void setDock(const Pose &pose);
-    void removeDock();
     void onBallSighting(const BallSighting &sighting);
     void confirmBall(const QPointF &position);
     void showOutcome(bool success, const QString &reason);
     bool dataFresh() const;
 
     // ---- mission execution
+    void missionButtonClicked();
     void startMission();
     void togglePause();
     void abortMission();
-    void returnToDock();
     bool canMove(QString *reason) const;
     void onMissionState(MissionController::State state);
     void openDiagnostics();

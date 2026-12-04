@@ -30,13 +30,11 @@ double rotationFor(double error)
 
 MissionController::MissionController(QObject *parent) : QObject(parent) {}
 
-void MissionController::start(const QVector<Waypoint> &points, std::optional<double> finalHeading)
+void MissionController::start(const QVector<Waypoint> &points)
 {
     m_points = points;
-    m_finalHeading = finalHeading;
     m_target = 0;
     m_turningInPlace = false;
-    m_aligning = false;
     m_last = {};
     m_abortReason.clear();
     setState(points.isEmpty() ? State::Completed : State::Running);
@@ -94,7 +92,7 @@ QString MissionController::stateText() const
     const QString progress = QString("%1/%2").arg(std::min(m_target + 1, int(m_points.size()))).arg(m_points.size());
     switch (m_state) {
     case State::Idle: return "No mission running";
-    case State::Running: return m_aligning ? "Aligning at final point" : "Driving to point " + progress;
+    case State::Running: return "Driving to point " + progress;
     case State::Paused: return "Paused at point " + progress;
     case State::Obstacle: return "Obstacle on route - waiting, point " + progress;
     case State::Operation: return "Operation task at point " + progress;
@@ -131,18 +129,6 @@ MissionController::Command MissionController::update(const Pose &pose, double dt
         }
         m_diag.turningInPlace = true;
         return ramp({0.0, kMaxRotation * 0.8}, dtSec);
-    }
-
-    if (m_aligning) {
-        const double error = normalizeAngle(*m_finalHeading - pose.theta);
-        m_diag.headingError = error;
-        m_diag.turningInPlace = true;
-        if (std::abs(error) < 0.06) {
-            m_aligning = false;
-            setState(State::Completed);
-            return m_last = {};
-        }
-        return ramp(turnTo(pose, *m_finalHeading), dtSec);
     }
 
     const Waypoint &target = m_points[m_target];
@@ -214,11 +200,6 @@ MissionController::Command MissionController::driveTo(const Pose &pose, const QP
     return ramp({speed, std::abs(error) < 0.02 ? 0.0 : rotation}, dtSec);
 }
 
-MissionController::Command MissionController::turnTo(const Pose &pose, double heading) const
-{
-    return {0.0, rotationFor(normalizeAngle(heading - pose.theta))};
-}
-
 MissionController::Command MissionController::ramp(Command wanted, double dtSec)
 {
     // Speed up gradually, but slow down immediately (safety first).
@@ -246,10 +227,5 @@ void MissionController::advance()
         return;
     }
     m_target = m_points.size() - 1;
-    if (m_finalHeading) {
-        m_aligning = true;
-        setState(State::Running);
-    } else {
-        setState(State::Completed);
-    }
+    setState(State::Completed);
 }

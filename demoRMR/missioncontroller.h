@@ -7,7 +7,6 @@
 #include <QObject>
 #include <QString>
 #include <QVector>
-#include <optional>
 
 // Drives the robot through a list of waypoints using the localized pose.
 // It is a pure state machine: MainWindow calls update() periodically and sends
@@ -35,8 +34,7 @@ public:
 
     explicit MissionController(QObject *parent = nullptr);
 
-    // finalHeading: rotate to this heading at the last point (used for docking).
-    void start(const QVector<Waypoint> &points, std::optional<double> finalHeading = std::nullopt);
+    void start(const QVector<Waypoint> &points);
     void pause();
     void resume();
     void abort(const QString &reason);
@@ -65,11 +63,9 @@ signals:
 
 private:
     QVector<Waypoint> m_points;
-    std::optional<double> m_finalHeading;
     State m_state = State::Idle;
     int m_target = 0;
     bool m_turningInPlace = false;
-    bool m_aligning = false;
     double m_operationTurned = 0.0;
     double m_lastTheta = 0.0;
     double m_clearSeconds = 0.0;
@@ -79,7 +75,6 @@ private:
 
     void setState(State s);
     Command driveTo(const Pose &pose, const QPointF &target, double dtSec, double frontClearanceMm);
-    Command turnTo(const Pose &pose, double heading) const;
     Command ramp(Command wanted, double dtSec);
     void advance();
 };

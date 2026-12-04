@@ -103,7 +103,6 @@ QIcon toolIcon(MapView::Tool tool)
     case MapView::Tool::Move: fill = c.muted; glyph = "✥"; break;
     case MapView::Tool::Remove: fill = c.danger; glyph = "−"; break;
     case MapView::Tool::SetPose: fill = c.text; glyph = "⌖"; break;
-    case MapView::Tool::SetDock: fill = c.ok; glyph = "⌂"; break;
     default: return QIcon();
     }
     const qreal dpr = 2.0;
@@ -315,7 +314,7 @@ QWidget *MainWindow::buildConnectionBox()
 
 QWidget *MainWindow::buildTopPanel()
 {
-    // One row: route editor groups (POINTS | ROBOT & DOCK | ROUTE FILE) on the left,
+    // One row: route editor groups (POINTS | ROBOT | ROUTE FILE) on the left,
     // connection status and battery on the right.
     auto *panel = new QFrame(this);
     panel->setProperty("role", "toppanel");
@@ -390,19 +389,23 @@ QWidget *MainWindow::buildLeftColumn()
     m_ballLabel->setProperty("role", "ball");
     m_ballLabel->setWordWrap(true);
     c->addWidget(m_ballLabel);
+    // Both labels always reserve two lines, so the card does not grow when a mission
+    // starts (that would shrink the camera view above it).
+    for (QLabel *label : {m_missionLabel, m_ballLabel}) {
+        label->ensurePolished();
+        label->setMinimumHeight(2 * label->fontMetrics().lineSpacing());
+        label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    }
     m_missionSeparator = new QFrame(card);
     m_missionSeparator->setProperty("role", "hsep");
     c->addWidget(m_missionSeparator);
-    m_startButton = makeButton("▶ Start mission", "Start the mission from the robot's position", card);
+    // One button starts, pauses, resumes and continues the mission (its text says which).
+    m_startButton = makeButton("▶ Start mission", "Start / pause / resume the mission", card);
     m_startButton->setProperty("role", "primary");
-    m_pauseButton = makeButton("❚❚ Pause", "Pause / resume the mission", card);
     m_abortButton = makeButton("■ Abort", "Abort the mission, the robot stops", card);
-    m_dockButton = makeButton("⌂ Return to dock", "Drive back to the docking station", card);
-    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::startMission);
-    connect(m_pauseButton, &QPushButton::clicked, this, &MainWindow::togglePause);
+    connect(m_startButton, &QPushButton::clicked, this, &MainWindow::missionButtonClicked);
     connect(m_abortButton, &QPushButton::clicked, this, &MainWindow::abortMission);
-    connect(m_dockButton, &QPushButton::clicked, this, &MainWindow::returnToDock);
-    for (QPushButton *b : {m_startButton, m_pauseButton, m_abortButton, m_dockButton})
+    for (QPushButton *b : {m_startButton, m_abortButton})
         c->addWidget(b);
     m_missionCard = card;
     layout->addWidget(card);
@@ -488,9 +491,8 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
         {MapView::Tool::AddOperation, "Operation 1", "Add an operation point: the robot turns a full circle there. Tap an existing point to turn it into this type."},
         {MapView::Tool::AddWait, "Operation 2", "Add a wait point: the robot stops there until you press Continue. Tap an existing point to turn it into this type."},
         {MapView::Tool::Move, "Move", "Move a point: drag it."},
-        {MapView::Tool::Remove, "Remove", "Remove a point or the dock: tap it."},
+        {MapView::Tool::Remove, "Remove", "Remove a point: tap it."},
         {MapView::Tool::SetPose, "Set pose", "Tell AMCL where the robot is: press at the robot, drag towards its heading."},
-        {MapView::Tool::SetDock, "Set dock", "Place the docking station: press at the dock, drag towards the docking heading."},
     };
     m_tools = new QButtonGroup(this);
     m_tools->setExclusive(false);
@@ -529,7 +531,7 @@ QWidget *MainWindow::buildRouteEditor(QWidget *parent)
         b->setProperty("role", "small");
 
     group("POINTS", toolButtons.mid(0, 5), false);
-    group("ROBOT & DOCK", toolButtons.mid(5, 2), true);
+    group("ROBOT", toolButtons.mid(5, 1), true);
     group("ROUTE FILE", {m_saveButton, m_loadButton, m_clearButton}, true);
     return editor;
 }
@@ -610,16 +612,11 @@ void MainWindow::buildOperatorPage()
     connect(m_mapView, &MapView::removeRequested, this, &MainWindow::removePoint);
     connect(m_mapView, &MapView::typeChangeRequested, this, &MainWindow::setPointType);
     connect(m_mapView, &MapView::moveRequested, this, &MainWindow::movePoint);
-    connect(m_mapView, &MapView::dockRemoveRequested, this, &MainWindow::removeDock);
     connect(m_mapView, &MapView::mapRectChanged, this, &MainWindow::alignLeftColumn);
-    // Set pose / Set dock are one-shot tools.
+    // Set pose is a one-shot tool.
     connect(m_mapView, &MapView::poseRequested, this, [this](const Pose &pose) {
         clearTool();
         setLocalization(pose);
-    });
-    connect(m_mapView, &MapView::dockRequested, this, [this](const Pose &pose) {
-        clearTool();
-        setDock(pose);
     });
 
     // Overlays drawn over the large view: alarm banner (top), feedback (bottom),
@@ -681,8 +678,6 @@ bool MainWindow::loadMap(const QString &path)
     m_map = map;
     if (!sameMap) {
         m_points.clear();
-        m_lastRoute.clear();
-        m_hasDock = false;
         m_ballFound = false;
         m_trail.clear();
     }
@@ -1016,30 +1011,6 @@ void MainWindow::setLocalization(const Pose &pose)
     showToast("Pose sent to AMCL.");
 }
 
-void MainWindow::setDock(const Pose &pose)
-{
-    if (!m_map.isSafe(pose.point(), 100.0)) {
-        m_mapView->showRejected(pose.point());
-        showToast("Dock rejected: " + rejectionReason(pose.point()) + ".", true);
-        return;
-    }
-    m_dock = pose;
-    m_hasDock = true;
-    logEvent(QString("Dock set at x=%1 y=%2 m").arg(pose.x / 1000, 0, 'f', 2).arg(pose.y / 1000, 0, 'f', 2));
-}
-
-void MainWindow::removeDock()
-{
-    if (m_mission.isActive() && m_missionIsDocking) {
-        showToast("The robot is driving to the dock - abort first.", true);
-        return;
-    }
-    m_hasDock = false;
-    m_atDock = false;
-    logEvent("Dock removed");
-    showToast("Dock removed. Use Set dock to place it again.");
-}
-
 // ============================================================ object (ball) search
 
 void MainWindow::onBallSighting(const BallSighting &sighting)
@@ -1049,10 +1020,12 @@ void MainWindow::onBallSighting(const BallSighting &sighting)
     m_detectionBox = sighting.found ? sighting.box : QRectF();
     m_detectionAge.start();
     m_sensorView->setDetection(m_detectionBox);
+    if (sighting.found)
+        m_recorder.addDetection(sighting.box); // shown on the camera during playback
 
-    // The ball is searched for during a mission (not while returning to the dock),
-    // and only a localized robot can place it on the map.
-    const bool searching = m_mission.isActive() && !m_missionIsDocking && m_hasPose && m_localized;
+    // The ball is searched for during a mission, and only a localized robot can place it
+    // on the map.
+    const bool searching = m_mission.isActive() && m_hasPose && m_localized;
     if (!sighting.found || !searching)
         return;
 
@@ -1162,16 +1135,19 @@ bool MainWindow::canMove(QString *reason) const
     return false;
 }
 
+void MainWindow::missionButtonClicked()
+{
+    // The mission button: Start, Pause, Resume or Continue, depending on the state.
+    if (m_mission.state() == MissionController::State::Waiting)
+        continueFromWait();
+    else if (m_mission.isActive())
+        togglePause();
+    else
+        startMission();
+}
+
 void MainWindow::startMission()
 {
-    if (m_mission.state() == MissionController::State::Paused) {
-        togglePause();
-        return;
-    }
-    if (m_mission.state() == MissionController::State::Waiting) {
-        continueFromWait();
-        return;
-    }
     if (m_mission.isActive())
         return;
     QString reason;
@@ -1188,8 +1164,7 @@ void MainWindow::startMission()
     setManual(0.0, 0.0);
     m_ballFound = false;
     m_ballCandidates.clear();
-    m_missionIsDocking = false;
-    m_atDock = false;
+    m_trail.clear(); // a new mission draws its own trajectory
     if (!m_recorder.isRecording())
         startRecording();
     openDiagnostics();
@@ -1233,47 +1208,6 @@ void MainWindow::abortMission()
     m_mission.abort("stopped by the operator");
 }
 
-void MainWindow::returnToDock()
-{
-    QString reason;
-    if (!m_hasDock)
-        reason = "no dock position is known – use Set dock";
-    else if (m_mission.isActive())
-        reason = "a mission is running - abort it first";
-    else
-        canMove(&reason);
-    if (!reason.isEmpty()) {
-        showToast("Return to dock not possible: " + reason + ".", true);
-        return;
-    }
-    // Go back along the mission points (their legs were collision free) and take the
-    // shortest tail of that chain that is free from the robot's position; the
-    // last candidate is the direct way to the dock.
-    // After a completed mission the points are cleared, so its route is used instead.
-    const QVector<Waypoint> &route = m_points.isEmpty() ? m_lastRoute : m_points;
-    QVector<Waypoint> chain;
-    for (int i = route.size() - 1; i >= 0; --i)
-        chain << Waypoint{route[i].pos};
-    chain << Waypoint{m_dock.point()};
-    QVector<Waypoint> path;
-    for (int k = chain.size() - 1; k >= 0 && path.isEmpty(); --k)
-        if (checkRoute(m_map, m_pose.point(), true, chain.mid(k)).ok())
-            path = chain.mid(k);
-    if (path.isEmpty()) {
-        showToast("No collision-free way back to the dock found - drive the robot closer manually.", true);
-        return;
-    }
-    setManual(0.0, 0.0);
-    m_missionIsDocking = true;
-    m_atDock = false;
-    if (!m_recorder.isRecording())
-        startRecording();
-    if (!m_diagFile.isOpen())
-        openDiagnostics();
-    m_mission.start(path, m_dock.theta);
-    logEvent("Returning to dock");
-}
-
 void MainWindow::onMissionState(MissionController::State state)
 {
     using State = MissionController::State;
@@ -1289,30 +1223,25 @@ void MainWindow::onMissionState(MissionController::State state)
 
     if (state == State::Completed) {
         m_robot.beep(660, 60);
-        logEvent(m_missionIsDocking ? "Robot reached the dock" : "Mission completed");
-        showToast(m_missionIsDocking ? "Robot is at the dock." : "Mission completed.");
+        logEvent("Mission completed");
+        showToast("Mission completed.");
     } else {
         logEvent(m_mission.stateText());
         showToast(m_mission.stateText(), true);
     }
     // A mission is successful when the ball was found.
-    if (!m_missionIsDocking) {
-        logEvent(m_ballFound ? "Mission successful: ball found" : "Mission failed: ball not found");
-        showOutcome(m_ballFound, state == State::Completed ? "All points visited, the ball was not found."
-                                                           : m_mission.stateText() + ". The ball was not found.");
-    }
+    logEvent(m_ballFound ? "Mission successful: ball found" : "Mission failed: ball not found");
+    showOutcome(m_ballFound, state == State::Completed ? "All points visited, the ball was not found."
+                                                       : m_mission.stateText() + ". The ball was not found.");
     // Deferred: this slot runs inside MissionController::update().
     QTimer::singleShot(0, this, [this] {
         if (m_mission.isActive())
             return;
-        // A completed mission clears its points; the route is kept for Return to dock.
-        if (!m_missionIsDocking && m_mission.state() == State::Completed && !m_points.isEmpty()) {
-            m_lastRoute = m_points;
+        // A completed mission clears its points.
+        if (m_mission.state() == State::Completed && !m_points.isEmpty()) {
             m_points.clear();
             logEvent("Route cleared after the completed mission");
         }
-        m_atDock = m_missionIsDocking && m_mission.state() == State::Completed;
-        m_missionIsDocking = false;
         m_diagFile.close();
         stopRecording();
         updateRoute();
@@ -1434,7 +1363,7 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event)
     QMainWindow::keyReleaseEvent(event);
 }
 
-// Every mission (and return to dock) is recorded automatically; the recording stops when it ends.
+// Every mission is recorded automatically; the recording stops when it ends.
 void MainWindow::startRecording()
 {
     const QString dir = appDir("recordings") + '/' + QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
@@ -1575,8 +1504,7 @@ void MainWindow::refreshUi()
     // connection, the map (with Change map) and the camera are shown.
     m_changeMapButton->setVisible(!m_connected);
     for (QWidget *w : {static_cast<QWidget *>(m_missionCard), m_routeEditor, static_cast<QWidget *>(m_startButton),
-                       static_cast<QWidget *>(m_pauseButton), static_cast<QWidget *>(m_abortButton),
-                       static_cast<QWidget *>(m_missionSeparator), static_cast<QWidget *>(m_dockButton)})
+                       static_cast<QWidget *>(m_abortButton), static_cast<QWidget *>(m_missionSeparator)})
         w->setVisible(m_connected);
     QString connState;
     if (!m_connected) {
@@ -1601,28 +1529,22 @@ void MainWindow::refreshUi()
     QString status = active || m_mission.state() == State::Completed || m_mission.state() == State::Aborted
         ? m_mission.stateText()
         : QString("%1 points planned").arg(m_points.size());
-    if (m_missionIsDocking && active)
-        status = "Returning to dock – " + status;
-    else if (!active && m_atDock && m_mission.state() == State::Completed)
-        status = "Robot is at the dock";
     if (active)
         status += QString("\nRemaining %1 m  •  %2 mm/s").arg(remaining / 1000.0, 0, 'f', 1).arg(qRound(m_command.forward));
     m_missionLabel->setText(status);
     const int total = std::max(1, int(m_mission.pointCount()));
     m_progress->setValue(m_mission.state() == State::Completed ? 100 : active ? 100 * m_mission.targetIndex() / total : 0);
     m_progress->setFormat(active ? QString("point %1 / %2").arg(m_mission.targetIndex() + 1).arg(total) : "%p %");
-    m_startButton->setText(m_mission.state() == State::Paused    ? "▶ Resume"
+    m_startButton->setText(!active                                ? "▶ Start mission"
+                           : m_mission.state() == State::Paused  ? "▶ Resume"
                            : m_mission.state() == State::Waiting ? "▶ Continue"
-                                                                 : "▶ Start mission");
-    m_startButton->setEnabled(!active || m_mission.state() == State::Paused || m_mission.state() == State::Waiting);
-    m_pauseButton->setEnabled(active && m_mission.state() != State::Paused);
+                                                                 : "❚❚ Pause");
     m_abortButton->setEnabled(active);
-    m_dockButton->setEnabled(!active);
     // Object search indication: during the mission and after it ended.
     if (m_ballFound) {
         m_ballLabel->setText(QString("BALL FOUND\nx %1 m  y %2 m").arg(m_ball.x() / 1000, 0, 'f', 2).arg(m_ball.y() / 1000, 0, 'f', 2));
     } else {
-        const bool searching = active && !m_missionIsDocking;
+        const bool searching = active;
         m_ballLabel->setText(searching ? "Searching for the ball…" : "Ball: not found");
     }
     Theme::setProperty(m_ballLabel, "found", m_ballFound);
@@ -1651,8 +1573,6 @@ void MainWindow::refreshUi()
     scene.collisions = m_route.collisions;
     scene.blockedLegs = m_route.blockedLegs;
     scene.obstacles = m_obstacles;
-    scene.hasDock = m_hasDock;
-    scene.dock = m_dock;
     if (m_ballFound)
         scene.balls << m_ball;
     m_mapView->setScene(scene);

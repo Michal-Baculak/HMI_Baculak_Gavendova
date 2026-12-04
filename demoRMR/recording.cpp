@@ -10,6 +10,7 @@
 namespace {
 constexpr qint64 kPoseIntervalMs = 50;    // 20 Hz
 constexpr qint64 kCameraIntervalMs = 333; // 3 frames per second (JPEG encoding runs in the GUI thread)
+constexpr qint64 kDetectionHoldMs = 400;  // playback shows a detector box this long after it was recorded
 
 // Index of the last sample with time <= t, or -1.
 template <typename T>
@@ -131,6 +132,15 @@ void Recorder::addBall(const QPointF &position)
     m_out.flush();
 }
 
+void Recorder::addDetection(const QRectF &box)
+{
+    if (!isRecording())
+        return;
+    m_out << m_clock.elapsed() << ",DET," << QString::number(box.x(), 'f', 4) << ','
+          << QString::number(box.y(), 'f', 4) << ',' << QString::number(box.width(), 'f', 4) << ','
+          << QString::number(box.height(), 'f', 4) << '\n';
+}
+
 bool Recording::load(const QString &directory, QString *error)
 {
     *this = Recording();
@@ -183,6 +193,9 @@ bool Recording::load(const QString &directory, QString *error)
             m_frames.append({t, f.value(2)});
         } else if (type == "BALL") {
             m_balls.append({t, QPointF(f.value(2).toDouble(), f.value(3).toDouble())});
+        } else if (type == "DET") {
+            m_detections.append({t, QRectF(f.value(2).toDouble(), f.value(3).toDouble(),
+                                           f.value(4).toDouble(), f.value(5).toDouble())});
         }
     }
     if (m_duration == 0 && m_poses.isEmpty()) {
@@ -243,6 +256,14 @@ QString Recording::framePathAt(qint64 t) const
 {
     const int i = indexAt(m_frames, t);
     return i < 0 ? QString() : m_directory + '/' + m_frames[i].value;
+}
+
+QRectF Recording::detectionAt(qint64 t) const
+{
+    // The detector runs about 6 times per second and only sightings are recorded, so a
+    // box older than kDetectionHoldMs means the ball was no longer seen.
+    const int i = indexAt(m_detections, t);
+    return i >= 0 && t - m_detections[i].t <= kDetectionHoldMs ? m_detections[i].value : QRectF();
 }
 
 QVector<QPointF> Recording::trailUntil(qint64 t) const

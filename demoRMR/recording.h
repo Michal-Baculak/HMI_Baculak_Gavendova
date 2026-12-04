@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
@@ -23,6 +24,7 @@
 //               CAM  frames/000001.jpg     camera frame saved next to the file
 //               EVENT text                 mission / safety events
 //               BALL x y                   ball found (map frame, mm)
+//               DET x y w h                ball seen by the detector (normalized image box)
 class Recorder
 {
 public:
@@ -40,6 +42,7 @@ public:
     void addCamera(const QImage &frame);
     void addEvent(const QString &text);
     void addBall(const QPointF &position);
+    void addDetection(const QRectF &box);
 
 private:
     QFile m_file;
@@ -88,6 +91,8 @@ public:
     // Found ball(s), for the whole recording: a successful mission shows its ball all the time.
     QVector<QPointF> balls() const;
     qint64 ballFoundMs() const; // when the ball was found, -1 if never
+    // Detector box shown on the camera at time t; empty when the ball was not seen just before.
+    QRectF detectionAt(qint64 t) const;
 
 private:
     QString m_directory;
@@ -102,6 +107,7 @@ private:
     QVector<Stamped<Scan>> m_scans;
     QVector<Stamped<QString>> m_frames;
     QVector<Stamped<QPointF>> m_balls;
+    QVector<Stamped<QRectF>> m_detections;
 };
 
 #endif // RECORDING_H

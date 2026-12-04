@@ -133,11 +133,11 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     m_slider = new QSlider(Qt::Horizontal, this);
     m_slider->setFocusPolicy(Qt::NoFocus);
     m_timeLabel = new QLabel("00:00 / 00:00", this);
-    auto *rewind = makeButton("↺  −5 s", this);
+    auto *rewind = makeButton("◀◀  5 s", this);
     m_playButton = makeButton("▶  Play", this);
     m_playButton->setProperty("role", "primary");
     m_playButton->setMinimumWidth(120);
-    auto *forward = makeButton("+5 s  ↻", this);
+    auto *forward = makeButton("5 s  ▶▶", this);
     m_speed = new QComboBox(this);
     m_speed->setFocusPolicy(Qt::NoFocus);
     for (double s : {0.25, 0.5, 1.0, 2.0, 4.0})
@@ -208,16 +208,22 @@ ReplayPage::ReplayPage(const QString &recordingsDir, const QString &mapsDir, QWi
     timeline->addWidget(m_slider, 1);
     timeline->addWidget(m_timeLabel);
 
-    // Playback controls centred under the map.
-    auto *controls = new QHBoxLayout;
-    controls->addStretch(1);
-    controls->addWidget(rewind);
-    controls->addWidget(m_playButton);
-    controls->addWidget(forward);
-    controls->addSpacing(16);
-    controls->addWidget(new QLabel("Speed", this));
-    controls->addWidget(m_speed);
-    controls->addStretch(1);
+    // Playback controls: Play / Pause exactly in the middle, the speed selector to the right.
+    // Both sides of the grid get the same stretch, so the middle column stays centred.
+    auto *speedBox = new QHBoxLayout;
+    speedBox->addSpacing(16);
+    speedBox->addWidget(new QLabel("Speed", this));
+    speedBox->addWidget(m_speed);
+    speedBox->addStretch(1);
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(rewind);
+    buttons->addWidget(m_playButton);
+    buttons->addWidget(forward);
+    auto *controls = new QGridLayout;
+    controls->addLayout(buttons, 0, 1);
+    controls->addLayout(speedBox, 0, 2);
+    controls->setColumnStretch(0, 1);
+    controls->setColumnStretch(2, 1);
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(headerPanel);
@@ -350,7 +356,7 @@ void ReplayPage::togglePlay()
         seek(0);
     m_tick.start();
     m_timer.start();
-    m_playButton->setText("⏸  Pause");
+    m_playButton->setText("❚❚  Pause"); // same symbol as the mission card
 }
 
 void ReplayPage::stopPlayback()
@@ -399,6 +405,7 @@ void ReplayPage::render()
         m_framePath = frame;
         m_camera->setFrame(frame.isEmpty() ? QImage() : QImage(frame));
     }
+    m_camera->setDetection(m_recording.detectionAt(m_time));
 
     const bool loaded = m_recording.isLoaded();
     m_info->setVisible(loaded);
