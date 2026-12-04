@@ -1,4 +1,4 @@
-# Zadanie 2 – používateľská príručka (supervízne riadenie)
+# Zadanie 2 – používateľská príručka
 
 Táto príručka popisuje, ako pomocou aplikácie **Kobuki HMI – Supervisory control** naplánovať a dozorovať misiu mobilného robota Kobuki s LiDAR-om a kamerou. Robot jazdí po misii autonómne: operátor na známej mape zadá prejazdové a operačné body, spustí misiu a sleduje jej priebeh. Počas misie robot v obraze kamery hľadá loptu a keď ju nájde, vyznačí ju na mape. Každá misia sa automaticky nahráva a dá sa neskôr prehrať.
 
